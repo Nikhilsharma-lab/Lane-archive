@@ -17,7 +17,8 @@
     "test:sql": "dotenv -e .env.local -o -- node scripts/run-sql-tests.mjs",
     "test:e2e": "dotenv -e .env.local -o -- playwright test",
     "test:integration": "dotenv -e .env.local -o -- vitest run --config vitest.integration.config.ts",
-    "test:all": "npm test && npm run test:integration && npm run test:sql"
+    "test:all": "npm test && npm run test:integration && npm run test:sql",
+    "db:access-inventory": "npx tsx scripts/db-access-inventory.ts"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^3.0.72",
