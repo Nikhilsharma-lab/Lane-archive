@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { signup } from "@/app/actions/auth";
 import {
   Card,
@@ -16,7 +17,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 
-export default function SignupPage() {
+function SignupForm() {
+  const searchParams = useSearchParams();
+  const recoveryFlag = searchParams.get("recovery");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -39,6 +42,13 @@ export default function SignupPage() {
         </CardHeader>
 
         <CardContent>
+          {recoveryFlag === "needs_setup" && (
+            <Alert className="mb-4">
+              <AlertDescription>
+                Your previous signup didn&apos;t complete. Please re-enter your details below to finish setting up your workspace.
+              </AlertDescription>
+            </Alert>
+          )}
           <form action={handleSubmit} className="space-y-4">
             <div className="space-y-1.5">
               <Label htmlFor="fullName">Full name</Label>
@@ -115,5 +125,13 @@ export default function SignupPage() {
         </CardFooter>
       </Card>
     </div>
+  );
+}
+
+export default function SignupPage() {
+  return (
+    <Suspense fallback={<div className="min-h-screen bg-background" />}>
+      <SignupForm />
+    </Suspense>
   );
 }

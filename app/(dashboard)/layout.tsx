@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
+import { ensureBootstrapped } from "@/app/actions/auth";
 import { db } from "@/db";
 import { profiles, requests, organizations, publishedViews, notifications, workspaceMembers } from "@/db/schema";
 import { eq, and, sql, isNull, lte, or } from "drizzle-orm";
@@ -28,6 +29,7 @@ export default async function DashboardLayout({
   let orgName = "Lane";
   let orgPlan = "FREE";
   let needsOnboarding = false;
+  let needsWorkspaceSetup = false;
 
   try {
     const supabase = await createClient();
@@ -35,6 +37,16 @@ export default async function DashboardLayout({
 
     if (user) {
       userId = user.id;
+
+      // §5.6 partial_signup recovery — runs before profile fetch.
+      // If status flips to needs_workspace_setup, we set the flag and
+      // redirect after the try/catch (redirect() throws, which the
+      // catch would swallow — same pattern as needsOnboarding below).
+      const bootstrapStatus = await ensureBootstrapped(user.id);
+      if (bootstrapStatus.status === "needs_workspace_setup") {
+        needsWorkspaceSetup = true;
+      }
+
       const [profile] = await db
         .select()
         .from(profiles)
@@ -122,6 +134,10 @@ export default async function DashboardLayout({
     }
   } catch {
     // Pages handle auth redirects themselves
+  }
+
+  if (needsWorkspaceSetup) {
+    redirect("/signup?recovery=needs_setup");
   }
 
   if (needsOnboarding) {
