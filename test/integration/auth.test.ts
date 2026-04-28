@@ -1,0 +1,155 @@
+/**
+ * Integration tests for ensureBootstrapped() in app/actions/auth.ts.
+ *
+ * Scope: 3 branch-coverage tests for ensureBootstrapped() ONLY. signup()
+ * is covered by unit tests at test/auth-signup.test.ts since its 5 branches
+ * are mock-friendly (Supabase auth API calls, redirect/revalidatePath).
+ *
+ * ensureBootstrapped() has 3 branches mapped to real DB state:
+ *   - fast-path: workspace_members row exists → "ok"
+ *   - slow-path with metadata: admin.getUserById returns user_metadata
+ *     with pending_org_name + pending_full_name → re-runs bootstrap → "recovered"
+ *   - slow-path without metadata: bare auth.users row → "needs_workspace_setup"
+ *
+ * Mocking these would tautologize the contract — we'd be asserting on our
+ * own mocks, not on the real RPC behavior. Real DB exercises the
+ * idempotency invariant (B1 verified) end-to-end.
+ *
+ * Cleanup (per L7 lock — deterministic prefix):
+ *   afterEach: workspace_members → profiles → organizations → auth.users
+ *   Targeted by TEST_PREFIX 'c1-vitest-' on slug + email.
+ */
+
+import { describe, it, expect, beforeAll, afterEach } from "vitest";
+import { randomUUID } from "node:crypto";
+import { createClient as createAdminClient } from "@supabase/supabase-js";
+import { eq, like, inArray } from "drizzle-orm";
+import { db } from "@/db";
+import { profiles, organizations, workspaceMembers } from "@/db/schema";
+import { ensureBootstrapped } from "@/app/actions/auth";
+import { bootstrapOrganizationMembership } from "@/lib/bootstrap-access";
+
+const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
+const SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
+const TEST_PREFIX = "c1-vitest-";
+
+let admin: ReturnType<typeof createAdminClient>;
+const createdUserIds: string[] = [];
+
+describe("ensureBootstrapped() — integration", () => {
+  beforeAll(() => {
+    if (!SUPABASE_URL || !SERVICE_KEY) {
+      throw new Error(
+        "Integration tests require NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in .env.local"
+      );
+    }
+    admin = createAdminClient(SUPABASE_URL, SERVICE_KEY, {
+      auth: { autoRefreshToken: false, persistSession: false },
+    });
+  });
+
+  afterEach(async () => {
+    // Cleanup ordering (L7 lock):
+    //   1. workspace_members (FKs to users + organizations)
+    //   2. profiles (FK to users)
+    //   3. organizations (orphaned post-membership delete; targeted by slug prefix
+    //      to also catch Test 2's recovery-generated org)
+    //   4. auth.users (last — must run after all FK-dependent rows)
+    if (createdUserIds.length > 0) {
+      await db.delete(workspaceMembers).where(inArray(workspaceMembers.userId, createdUserIds));
+      await db.delete(profiles).where(inArray(profiles.id, createdUserIds));
+    }
+    await db.delete(organizations).where(like(organizations.slug, `${TEST_PREFIX}%`));
+    for (const userId of createdUserIds) {
+      await admin.auth.admin.deleteUser(userId);
+    }
+    createdUserIds.length = 0;
+  });
+
+  it("Test 1: returns ok for user with existing membership", async () => {
+    const email = `${TEST_PREFIX}${randomUUID()}@example.com`;
+    const orgName = `${TEST_PREFIX}org-test1`;
+    const slug = `${TEST_PREFIX}org-test1-${randomUUID().slice(0, 4)}`;
+
+    // Setup: create auth user + bootstrap membership
+    const { data, error } = await admin.auth.admin.createUser({
+      email,
+      password: "test-password-1234",
+      email_confirm: true,
+    });
+    expect(error).toBeNull();
+    expect(data.user).toBeDefined();
+    const userId = data.user!.id;
+    createdUserIds.push(userId);
+
+    await bootstrapOrganizationMembership({
+      userId,
+      orgName,
+      slug,
+      fullName: "Test User",
+      email,
+    });
+
+    // Act
+    const result = await ensureBootstrapped(userId);
+
+    // Assert
+    expect(result).toEqual({ status: "ok" });
+  });
+
+  it("Test 2: returns recovered when membership absent + metadata present", async () => {
+    const email = `${TEST_PREFIX}${randomUUID()}@example.com`;
+
+    // Setup: create auth user with metadata, but DO NOT bootstrap
+    const { data, error } = await admin.auth.admin.createUser({
+      email,
+      password: "test-password-1234",
+      email_confirm: true,
+      user_metadata: {
+        pending_org_name: `${TEST_PREFIX}org-test2`,
+        pending_full_name: "Test User",
+      },
+    });
+    expect(error).toBeNull();
+    expect(data.user).toBeDefined();
+    const userId = data.user!.id;
+    createdUserIds.push(userId);
+
+    // Act
+    const result = await ensureBootstrapped(userId);
+
+    // Assert: recovered status + workspace_id present
+    expect(result.status).toBe("recovered");
+    if (result.status === "recovered") {
+      expect(typeof result.workspace_id).toBe("string");
+    }
+
+    // Assert: workspace_members row was actually created (recovery wrote, not just returned)
+    const membership = await db
+      .select()
+      .from(workspaceMembers)
+      .where(eq(workspaceMembers.userId, userId));
+    expect(membership.length).toBe(1);
+  });
+
+  it("Test 3: returns needs_workspace_setup when metadata absent", async () => {
+    const email = `${TEST_PREFIX}${randomUUID()}@example.com`;
+
+    // Setup: create auth user WITHOUT metadata, no bootstrap
+    const { data, error } = await admin.auth.admin.createUser({
+      email,
+      password: "test-password-1234",
+      email_confirm: true,
+    });
+    expect(error).toBeNull();
+    expect(data.user).toBeDefined();
+    const userId = data.user!.id;
+    createdUserIds.push(userId);
+
+    // Act
+    const result = await ensureBootstrapped(userId);
+
+    // Assert
+    expect(result).toEqual({ status: "needs_workspace_setup" });
+  });
+});

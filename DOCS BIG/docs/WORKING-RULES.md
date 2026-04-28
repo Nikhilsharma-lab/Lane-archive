@@ -141,6 +141,31 @@ and B4 left_at as the three triggering occurrences).
 Rule established 2026-04-28 after B4's third independent
 occurrence of spec-drift-as-blocker.
 
+### Pre-edit composition discipline
+
+When PART 1 composes proposed code bodies for existing files, the
+composition step must include a diff against the actual current code.
+Composition top-down from spec examples produces drift when the
+current code:
+  - Implements the same surface differently
+  - Has constraints not visible in the spec (try/catch wrapping,
+    middleware ordering, framework conventions)
+  - Self-heals corner cases the spec example doesn't show
+
+Pattern: each file modification proposal in PART 1b should:
+  1. Read the actual current code (already done in PART 1a recon)
+  2. Diff the proposed body against the current line-by-line
+  3. Call out divergences explicitly in the proposal text
+  4. Either revise the proposal to match current code, or call out
+     the deviation with rationale before STOP
+
+Cost ~5 min per target file. Upside catches structural mismatch
+before edit time rather than mid-PART 2 mid-correction.
+
+Rule established 2026-04-28 (C1 session) after two occurrences
+within same session: auth.ts (3 divergences caught at PART 2a)
+and layout.tsx (try/catch redirect-swallow caught at PART 2d).
+
 ## Commit discipline
 - Claude Code does NOT commit. Every commit is manual after human review.
 - Read the full `git diff` before committing. Don't skim.

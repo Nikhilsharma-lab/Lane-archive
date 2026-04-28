@@ -6,7 +6,7 @@
 **Re-scope checkpoint:** End of week 4
 **Source:** Built collaboratively from Phases 1-4 of the April 14 roadmap session. See CLAUDE.md for full context on vocabulary lock and build rules.
 
-> **Next session:** C1 — Update `app/actions/auth.ts` per spec §5.6 (idempotent signup with profiles INSERT idempotency + recovery path + waitlist gate + email verification path) + parallel Vitest integration tests. (~2.5 hours estimated). Prerequisite: Phase A test harnesses ready (A1 pg-tap, A2a/b Playwright + email capture, A3 fixtures all shipped Week 7.5a). Phase B database foundation complete (migrations 0011-0015 all applied to lane dev with green pg-tap suites totaling 60 cumulative assertions). The action layer is the next strict-dependency: server actions for auth, invites, ownership, members must be correct and tested before UI work in Phase D begins.
+> **Next session:** C2 — Update `app/actions/invites.ts` per spec — team payload + idempotent accept_invite_membership with team_role population (Path C from B2 migration 0013). Parallel Vitest integration tests against real lane dev DB. (~2 hours estimated). Prerequisite: C1 shipped (auth action layer + first integration tier complete; ensureBootstrapped pattern documented for invite-accept reuse). Phase B database foundation complete (migrations 0011-0015 all applied with 60 pg-tap assertions). Phase C is the strict-dependency action layer: server actions for auth (✓), invites, ownership, members must be correct and tested before UI work in Phase D begins.
 
 ---
 
@@ -210,7 +210,7 @@ Phase B — schema + RPCs, each migration shipped with its pg-tap test:
 
 Phase C — each server action shipped with its Vitest integration test:
 
-- [ ] **C1.** Update `app/actions/auth.ts` — idempotent signup + recovery path per spec §5.6. Parallel integration tests. (~2.5 hours)
+- [x] **C1.** Update `app/actions/auth.ts` — idempotent signup with metadata stash (`pending_org_name`, `pending_full_name`) + new `ensureBootstrapped(userId)` recovery function (3 branches: ok / recovered / needs_workspace_setup) + new `lib/supabase/admin.ts` service-role client factory + dashboard layout wire-in (calls `ensureBootstrapped` before profile fetch, redirects to `/signup?recovery=needs_setup` on partial_signup) + signup page recovery banner via `?recovery=needs_setup` query param. Parallel: 5 unit tests for `signup()` (`test/auth-signup.test.ts`, vi.hoisted Shape A mocks) + 3 integration tests for `ensureBootstrapped()` (`test/integration/auth.test.ts`, real Supabase dev DB with prefix-targeted cleanup). Lane's first integration tier: `vitest.integration.config.ts` (node env, 30s timeout) + `test:integration` + `test:all` umbrella scripts. Test count: 156 unit + 3 integration + 60 pg-tap = 219 total. (actual: ~5 hours vs ~2.5 hour estimate; overrun absorbed integration tier infrastructure setup, sub-checkpoint discipline (empty-suite execution before real test bodies), and 2-occurrence codification of pre-edit composition discipline rule). Shipped across 3 commits: 7236f80 (feat 0011 server actions) → 7e06cb4 (feat client wire-in) → C (test+docs sync).
 - [ ] **C2.** Update `app/actions/invites.ts` — team payload + idempotent accept. Parallel integration tests. (~2 hours)
 - [ ] **C3.** New `app/actions/ownership.ts` — `transferOwnership`. Parallel integration tests. (~1.5 hours)
 - [ ] **C4.** New `app/actions/members.ts` — `leaveWorkspace`, `removeMember`. Parallel integration tests. (~2 hours)
@@ -366,7 +366,7 @@ This file is a living plan. The commit history of this file is the story of how 
 
 ---
 
-*Last updated: April 23, 2026 — Week 7.5a Phase A complete (A1, A2a, A2b, A3) + Phase B steps B1, B2, and B3 shipped (migrations 0011 + 0012 + 0013 + 0014). Next: B4 (migration 0015 — `profiles.left_at` + orphaned-workspace admin view + pg-tap, ~1 hour estimate).*
+*Last updated: April 28, 2026 — Phase B complete (B1-B4 shipped, migrations 0011-0015 with 60 cumulative pg-tap assertions) + Phase C opened with C1 shipped (auth action layer + Lane's first integration tier; 156 unit + 3 integration + 60 pg-tap = 219 total assertions). Next: C2 (`app/actions/invites.ts` — team payload + idempotent accept; ~2 hour estimate).*
 
 ---
 

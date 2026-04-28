@@ -7,6 +7,34 @@ All notable changes are documented here. Update this file with every PR before m
 
 ---
 
+## 2026-04-28 — Phase B complete (B3 + B4) + Phase C opened (C1) — auth recovery + first integration tier
+
+### Added
+- **B3: Migration 0014 — `transfer_workspace_ownership` RPC** (commits 58db6b7 → ad8ff09 → 5cc94d4 → 5ef5749). SECURITY DEFINER RPC for atomic ownership transfer with 5 validation gates (demote target ∈ admin/member/guest, current owner exists, caller is current owner via `auth.uid()`, no self-transfer, new owner is workspace member). On success: atomic role swap on `workspace_members` + `organizations.owner_id` mirror update + `audit_log` INSERT with `event_type='ownership.transferred'`. Function-only migration pattern (drizzle-kit silent no-op); 3-artifact manual scaffold required. 17 pg-tap assertions in `test/sql/test_migration_0014.sql` using `auth.uid()` simulation via `set_config('request.jwt.claim.sub', uuid::text, true)`. Pre-work spec patch (58db6b7) fixed 14 sites including fatal `owner_user_id` → `owner_id` at §4.3 line 435.
+- **B4: Migration 0015 — `profiles.left_at` column + `orphaned_workspaces` admin view** (commits 9b22e6e → dc143a1 → 2c2b772 → ad332dc). Nullable `timestamptz` column for tracking when members leave a workspace + admin view selecting workspaces with no owner/admin members (narrow definition deliberately excludes admin-only workspaces — those auto-promote via Phase E3 cron). 8 pg-tap assertions in `test/sql/test_migration_0015.sql` (4 inline structural + 1 behavioral function with 3 RETURN NEXTs covering healthy/admin-only/orphan cases + 1 shape function pinning the 4-column return contract). 60 cumulative pg-tap assertions across 5 suites at Phase B close.
+- **C1: Phase C opening — idempotent signup recovery + Lane's first integration tier** (commits 7236f80 → 7e06cb4 → Commit C). Implements user-flows-spec §5.6 partial_signup recovery via `auth.users.raw_user_meta_data` stash pattern. New `ensureBootstrapped(userId): Promise<BootstrapStatus>` function in `app/actions/auth.ts` orchestrates 3 branches: fast-path (workspace_members row → `ok`), slow-path with metadata (`admin.getUserById` + bootstrap RPC re-run → `recovered`), slow-path without metadata (`needs_workspace_setup`). New `lib/supabase/admin.ts` service-role client factory. Dashboard layout calls `ensureBootstrapped` before profile fetch and redirects to `/signup?recovery=needs_setup` on partial_signup; signup page renders informational alert via `?recovery=needs_setup` query param. 5 unit tests for `signup()` (vi.hoisted Shape A, all branches) + 3 integration tests for `ensureBootstrapped()` against real lane dev DB with prefix-targeted cleanup. Lane's first integration tier infrastructure: `vitest.integration.config.ts`, `test:integration` + `test:all` umbrella scripts. 156 unit + 3 integration + 60 pg-tap = 219 total assertions.
+
+### Docs
+- **WORKING-RULES.md** — added 2 new rules under `## Verify before acting`: "Spec-drift mechanical sweep before spine work" (codified after B4's third independent occurrence of spec-drift-as-blocker) and "Pre-edit composition discipline" (codified after 2 C1-session occurrences: auth.ts and layout.tsx spec-vs-code drift).
+- **ROADMAP.md** — Phase B marked complete (B1-B4 all checked); C1 marked complete with full session log; Next-session pointer rewritten to C2.
+- **CLAUDE.md Part 16** — B3 + B4 + C1 entries appended; Last updated line refreshed; Current Sprint scope expanded to cover Phase B + Phase C opening.
+- **user-flows-spec.md** — §17 (stale "How this spec maps to ROADMAP" template) deleted entirely (49 lines) per pre-B4 disposition decision; B3 + B4 pre-work spec patches mechanically swept §4.3 + §16.4 column-reference drift.
+
+### PRs / commits today
+- 58db6b7 docs(spec): patch §4.3 + §10 ownership-transfer drift pre-B3
+- ad8ff09 feat(db): B3 migration 0014, transfer_workspace_ownership RPC
+- 5cc94d4 test(sql): pg-tap assertions for migration 0014
+- 5ef5749 docs: sync roadmap + CLAUDE.md + WORKING-RULES post-B3
+- 9b22e6e docs(spec): patch §10.3 migration-number drift pre-B4
+- dc143a1 feat(db): B4 migration 0015, profiles.left_at + orphaned_workspaces view
+- 2c2b772 test(sql): pg-tap assertions for migration 0015
+- ad332dc docs: sync roadmap + CLAUDE.md + WORKING-RULES post-B4
+- 7236f80 feat(auth): C1 idempotent signup + ensureBootstrapped recovery
+- 7e06cb4 feat(auth): C1 client wire-in for partial_signup recovery
+- (this commit) test+docs: C1 unit+integration tests + sync post-C1
+
+---
+
 ## 2026-04-24 — Production env var recovery + CI pg-tap unblock + 4 PRs merged
 
 ### Fixed
