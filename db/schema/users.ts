@@ -29,6 +29,7 @@ export const profiles = pgTable("profiles", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   isSample: boolean("is_sample").notNull().default(false),
   seenHints: jsonb("seen_hints").default({}),
+  leftAt: timestamp("left_at", { withTimezone: true }),
 });
 
 export type Workspace = typeof workspaces.$inferSelect;
