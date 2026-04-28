@@ -99,6 +99,48 @@ step 5a; caught nothing because the discipline prevented the class.
 Rule established 2026-04-23 after two B2 encounters with the same
 class of bug.
 
+### Spec-drift mechanical sweep before spine work
+
+Before composing migrations, RPCs, views, or any "spine" raw SQL
+that references SQL identifiers (columns, tables, types, functions),
+run mechanical greps over `docs/user-flows-spec.md` and any other
+authoritative spec docs to catch drift between spec text and live
+schema state. The audit covers two classes:
+
+(a) Migration filename references — `\d{4}_\w+\.sql` patterns in
+spec text checked against the actual `db/migrations/` directory
+listing (catches stale references after migration renumbers).
+
+(b) Bare SQL identifier references — column/table/function names
+mentioned in spec text checked against `information_schema` query
+results (catches column-rename drift like `owner_user_id` →
+`owner_id`, table-rename drift like `organizations` → `workspaces`).
+
+Trigger to run the sweep:
+- After every migration renumber.
+- After every spec edit that mentions a SQL identifier.
+- Before composing any new migration that references
+  spec-documented identifiers (as a pre-spine check).
+- As a quarterly backstop even without a triggering event.
+
+Without the audit, spec-borrowed SQL composition can silently
+fail at first-statement execution with "column does not exist"
+or "relation does not exist" errors. Pre-B3 mechanical sweep
+caught 14 sites including 1 fatal usage that would have aborted
+B3's first ALTER statement.
+
+Observed in: pre-B3 spec patch (commit 58db6b7) caught
+`owner_user_id` → `owner_id` drift at spec §4.3 L435 + 13
+filename-reference drifts. Pre-B4 spec patch (commit 9b22e6e)
+caught left_at column-reference drift via the same mechanical
+sweep. Third independent occurrence of spec-drift-as-blocker
+triggered codification (per Line 522 parking-lot trigger
+condition: counting Line 461 owner_user_id, L517 filename refs,
+and B4 left_at as the three triggering occurrences).
+
+Rule established 2026-04-28 after B4's third independent
+occurrence of spec-drift-as-blocker.
+
 ## Commit discipline
 - Claude Code does NOT commit. Every commit is manual after human review.
 - Read the full `git diff` before committing. Don't skim.
