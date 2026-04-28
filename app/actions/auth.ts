@@ -2,8 +2,12 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
+import { eq } from "drizzle-orm";
 import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { bootstrapOrganizationMembership } from "@/lib/bootstrap-access";
+import { db } from "@/db";
+import { workspaceMembers } from "@/db/schema";
 
 export async function login(formData: FormData) {
   const supabase = await createClient();
@@ -28,10 +32,29 @@ export async function signup(formData: FormData) {
   const orgName = formData.get("orgName") as string;
 
   // Try to sign up
-  const { data, error } = await supabase.auth.signUp({ email, password });
+  // §5.6 partial_signup recovery: stash orgName + fullName in user_metadata
+  // so ensureBootstrapped() can auto-recover if the user lands on /dashboard
+  // with auth.users row but no workspace_members row (e.g., bootstrap failed
+  // mid-flow, server crashed, admin-created user without bootstrap).
+  const { data, error } = await supabase.auth.signUp({
+    email,
+    password,
+    options: {
+      data: {
+        full_name: fullName,
+        pending_org_name: orgName,
+        pending_full_name: fullName,
+      },
+    },
+  });
 
   let userId: string;
 
+  // Self-healing: existing auth user + missing/incomplete workspace.
+  // Signs them in and re-runs idempotent bootstrap. Common case is a
+  // user who started signup, abandoned mid-flow, then returned with
+  // the same email. The bootstrap RPC is idempotent (B1 verified),
+  // so re-calling it for an already-bootstrapped user is a safe no-op.
   if (error) {
     // "User already registered" — sign them in and create missing profile
     if (error.message.toLowerCase().includes("already registered") || error.message.toLowerCase().includes("already been registered")) {
@@ -73,12 +96,100 @@ export async function signup(formData: FormData) {
     if (!result) throw new Error("bootstrap_organization_membership returned no result");
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    console.error("[signup] workspace bootstrap failed:", msg);
+    console.error("[signup] workspace bootstrap failed:", {
+      user_id: userId,
+      email,
+      error: msg,
+      timestamp: new Date().toISOString(),
+    });
     return { error: "Something went wrong setting up your workspace. Please try again or contact support." };
   }
 
   revalidatePath("/", "layout");
   redirect("/dashboard");
+}
+
+type BootstrapStatus =
+  | { status: "ok" }
+  | { status: "recovered"; workspace_id: string }
+  | { status: "needs_workspace_setup" };
+
+/**
+ * §5.6 partial_signup recovery — for users who hit /dashboard with an
+ * auth.users row but no workspace_members row (e.g., admin-created user
+ * without bootstrap, or signup() bootstrap failure path).
+ *
+ * Behavior:
+ *   - Fast path: membership exists → {status: "ok"}
+ *   - Slow path: read auth.users.user_metadata stash from signup()
+ *     - metadata present → re-run idempotent bootstrap → {status: "recovered"}
+ *     - metadata absent → {status: "needs_workspace_setup"} (caller redirects
+ *       to /signup?recovery=needs_setup so user can re-enter org name)
+ *   - Any failure (admin client, recovery bootstrap) → {status: "needs_workspace_setup"}
+ *     with rich-payload console.error for observability.
+ *
+ * Bootstrap RPC is idempotent (B1 verified) — safe to retry.
+ */
+export async function ensureBootstrapped(userId: string): Promise<BootstrapStatus> {
+  // FAST PATH: membership already exists
+  const existingMembership = await db
+    .select({ workspaceId: workspaceMembers.workspaceId })
+    .from(workspaceMembers)
+    .where(eq(workspaceMembers.userId, userId))
+    .limit(1);
+
+  if (existingMembership.length > 0) {
+    return { status: "ok" };
+  }
+
+  // SLOW PATH: read user_metadata stash for recovery
+  const adminClient = createAdminClient();
+  const { data: userData, error: adminError } = await adminClient.auth.admin.getUserById(userId);
+
+  if (adminError || !userData?.user) {
+    console.error("[ensureBootstrapped] admin.getUserById failed:", {
+      user_id: userId,
+      error: adminError?.message ?? "no user returned",
+      timestamp: new Date().toISOString(),
+    });
+    return { status: "needs_workspace_setup" };
+  }
+
+  const metadata = userData.user.user_metadata ?? {};
+  const pendingOrgName = metadata.pending_org_name as string | undefined;
+  const pendingFullName = metadata.pending_full_name as string | undefined;
+  const email = userData.user.email;
+
+  if (!pendingOrgName || !pendingFullName || !email) {
+    return { status: "needs_workspace_setup" };
+  }
+
+  // Match signup()'s slug pattern (lowercase + dash-collapse + 4-char random suffix).
+  // Slug uniqueness is irrelevant for idempotent bootstrap (lookup is by user_id),
+  // but matching the format keeps recovered orgs visually consistent with
+  // form-created orgs.
+  const baseSlug = pendingOrgName.toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9-]/g, "");
+  const slug = `${baseSlug}-${Math.random().toString(36).slice(2, 6)}`;
+
+  try {
+    const { orgId } = await bootstrapOrganizationMembership({
+      userId,
+      orgName: pendingOrgName,
+      slug,
+      fullName: pendingFullName,
+      email,
+    });
+    return { status: "recovered", workspace_id: orgId };
+  } catch (recoveryError) {
+    const errorMessage = recoveryError instanceof Error ? recoveryError.message : String(recoveryError);
+    console.error("[ensureBootstrapped] recovery bootstrap failed:", {
+      user_id: userId,
+      email,
+      error: errorMessage,
+      timestamp: new Date().toISOString(),
+    });
+    return { status: "needs_workspace_setup" };
+  }
 }
 
 export async function logout() {
