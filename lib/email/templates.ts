@@ -317,3 +317,23 @@ export function ownershipTransferredEmail({
     ${button("Open workspace", `${APP_URL}/dashboard`)}
   `);
 }
+
+export function memberRemovedEmail({
+  recipientName,
+  workspaceName,
+  removedByName,
+}: {
+  recipientName: string;
+  workspaceName: string;
+  removedByName: string;
+}): string {
+  return layout(`
+    <p style="margin:0 0 20px 0;font-size:20px;font-weight:600;color:#ffffff;">You've been removed from ${workspaceName}</p>
+    <p style="margin:0 0 20px 0;font-size:14px;color:#a1a1aa;line-height:1.6;">
+      Hi <strong style="color:#e4e4e7;">${recipientName}</strong> — <strong style="color:#e4e4e7;">${removedByName}</strong> removed you from <strong style="color:#e4e4e7;">${workspaceName}</strong>. You no longer have access.
+    </p>
+    <p style="margin:0;font-size:14px;color:#a1a1aa;line-height:1.6;">
+      If this seems wrong, reach out to <strong style="color:#e4e4e7;">${removedByName}</strong> directly.
+    </p>
+  `);
+}
