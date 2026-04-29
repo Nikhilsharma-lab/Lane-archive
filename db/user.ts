@@ -60,11 +60,18 @@ interface SessionOptions {
 // For routes that make external API calls (Claude, Figma, Resend, etc.),
 // use `withUserSession()` instead — it sets session-level RLS config on a
 // dedicated connection without a wrapping transaction.
+//
+// RLS ENFORCEMENT (issue #71): the `postgres` role Lane connects as has the
+// BYPASSRLS attribute, which causes every query to bypass row-level security
+// regardless of policy state. `SET LOCAL ROLE authenticated` swaps the role
+// for the duration of the transaction, restoring RLS enforcement. The role
+// swap is transaction-scoped and reverts automatically on commit/rollback.
 export async function withDbSession<T>(
   options: SessionOptions,
   fn: (db: SessionDb) => Promise<T>,
 ): Promise<T> {
   return systemDb.transaction(async (tx) => {
+    await tx.execute(sqlt`set local role authenticated`);
     if (options.userId) {
       await tx.execute(sqlt`select set_config('app.current_user_id', ${options.userId}, true)`);
     }
@@ -128,6 +135,10 @@ export async function withUserSession<T>(
   });
 
   try {
+    // RLS enforcement (issue #71): swap to non-BYPASSRLS role for the
+    // session lifetime so policies actually fire. SET SESSION ROLE persists
+    // for the connection, mirroring set_config(..., false) below.
+    await dedicatedSql`set session role authenticated`;
     // set_config(..., false) = session-level (persists for connection lifetime),
     // unlike set_config(..., true) which is transaction-local.
     await dedicatedSql`select set_config('app.current_user_id', ${userId}, false)`;
