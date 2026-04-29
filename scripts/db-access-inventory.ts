@@ -30,7 +30,7 @@ const SCRIPT_DIR = typeof __dirname !== "undefined"
   ? __dirname
   : fileURLToPath(new URL(".", import.meta.url));
 const REPO_ROOT = join(SCRIPT_DIR, "..");
-const DOCS_PATH = join(REPO_ROOT, "docs", "rls-audit.md");
+const DOCS_PATH = join(REPO_ROOT, "DOCS BIG", "docs", "rls-audit.md");
 const TABLE_MARKER_START = "<!-- db-access-inventory:start -->";
 const TABLE_MARKER_END = "<!-- db-access-inventory:end -->";
 
