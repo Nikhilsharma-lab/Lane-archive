@@ -7,14 +7,17 @@ All notable changes are documented here. Update this file with every PR before m
 
 ---
 
-## 2026-04-29 — P0 RLS structural finding filed
+## 2026-04-29 — P0 RLS structural finding filed + CI pg-tap unblock
+
+### Fixed
+- **PR #73: CI pg-tap silent-red since 0014.** Migration 0014's `transfer_workspace_ownership` RPC (shipped April 23) calls `auth.uid()` at `db/migrations/0014_b3_ownership_transfer.sql:62` (gate check) and `:112` (audit_log INSERT). The CI workflow's auth stub from PR #63 (April 24) created `auth.users` and the three Supabase roles but not `auth.uid()` — gap was invisible until 0014's pg-tap suite started exercising the RPC. Result: pg-tap CI was silently red on `main` since 0014 merged; **B3, B4, and C1 all merged through with this CI failing**. Fix adds `CREATE OR REPLACE FUNCTION auth.uid()` to the existing "Stub Supabase auth schema + roles for CI parity" step in `.github/workflows/ci.yml`. Mirrors Supabase's GoTrue implementation reading `request.jwt.claim.sub` GUC (which Lane's tests already use via `set_config`). Also refreshes two stale workflow comments hard-coding migration 0013 as latest (now 0015). Discovered while working on PR #72 (docs-only). All 7 CI checks now green on `main`.
 
 ### Filed — P0
 - **#71: RLS is currently decorative — connection role bypasses policies for all user paths.** `withUserDb` and `withUserSession` correctly set the `app.current_user_id` GUC, but the underlying connection (`systemDb` via `DATABASE_URL`) authenticates as the Supabase `postgres` role, which is a Postgres SUPERUSER. Superusers bypass RLS automatically, before any policy is evaluated. No `SET ROLE` exists anywhere in the connection chain. Every policy in 0005, 0006, 0009, and `supabase/migrations/20260412_nav_schema.sql` is decorative for user paths — today all authorization is enforced by app code only. `test/rls-visibility.test.ts` does not catch this (it tests pure-JS filtering helpers). Blocks #42 (route migration umbrella) and any policy gap fixes. Sub-finding: `notifications`, `workspace_members`, `stream_guests` have no RLS policies at all (high-risk gaps once role model is fixed); `audit_log` and `waitlist_approvals` have RLS enabled with zero policies (intentional but undocumented lockdown). Recommended fix: `SET LOCAL ROLE authenticated;` in `withDbSession` + pg-tap regression test asserting cross-org row hiding. See #71 for full reasoning + three fix options. Estimated work: ~half a day.
 
 ### Docs
-- **CLAUDE.md Part 19** — added "RLS is currently decorative" infra gotcha referencing #71 with file paths, reproduction chain, and explicit "do not migrate routes for security reasons" guard until #71 closes.
-- **`DOCS BIG/docs/rls-audit.md`** — added April 29 preamble pointing to #71; corrected the "Tables potentially missing RLS" section with a verified coverage table (8 of 11 originally flagged tables are covered by 0009; 3 real gaps: `notifications`, `workspace_members`, `stream_guests`; 2 intentional-but-undocumented lockdowns: `audit_log`, `waitlist_approvals`); noted the 4-policy stack on `requests` as a future pg-tap test target.
+- **PR #72: CLAUDE.md Part 19** — added "RLS is currently decorative" infra gotcha referencing #71 with file paths, reproduction chain, and explicit "do not migrate routes for security reasons" guard until #71 closes.
+- **PR #72: `DOCS BIG/docs/rls-audit.md`** — added April 29 preamble pointing to #71; corrected the "Tables potentially missing RLS" section with a verified coverage table (8 of 11 originally flagged tables are covered by 0009; 3 real gaps: `notifications`, `workspace_members`, `stream_guests`; 2 intentional-but-undocumented lockdowns: `audit_log`, `waitlist_approvals`); noted the 4-policy stack on `requests` as a future pg-tap test target.
 - **#42 (route migration umbrella)** — added comment marking it blocked on #71 with recommended sequence.
 
 ---
