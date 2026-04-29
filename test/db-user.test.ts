@@ -65,29 +65,43 @@ describe('withDbSession — regression ISSUE-003', () => {
   })
 })
 
+// Issue #71 fix: every withDbSession call begins with `SET LOCAL ROLE
+// authenticated` to swap out of the BYPASSRLS-bearing `postgres` role.
+// That role swap is implemented as one tx.execute() call, so all
+// subsequent call-count assertions account for it (+1 baseline).
+const ROLE_SWAP_CALLS = 1
+
 describe('withDbSession — session config', () => {
+  it('always swaps to authenticated role (issue #71)', async () => {
+    await withDbSession({}, async () => {})
+
+    expect(mockExecute).toHaveBeenCalledOnce()
+    const firstCallArg = mockExecute.mock.calls[0][0]
+    expect(JSON.stringify(firstCallArg)).toContain('set local role authenticated')
+  })
+
   it('sets app.current_user_id when userId is provided', async () => {
     await withDbSession({ userId: 'user-abc' }, async () => {})
 
-    expect(mockExecute).toHaveBeenCalledOnce()
+    expect(mockExecute).toHaveBeenCalledTimes(ROLE_SWAP_CALLS + 1)
   })
 
   it('sets app.invite_token when inviteToken is provided', async () => {
     await withDbSession({ inviteToken: 'tok-xyz' }, async () => {})
 
-    expect(mockExecute).toHaveBeenCalledOnce()
+    expect(mockExecute).toHaveBeenCalledTimes(ROLE_SWAP_CALLS + 1)
   })
 
   it('sets both configs when userId and inviteToken are provided', async () => {
     await withDbSession({ userId: 'u1', inviteToken: 'tok-1' }, async () => {})
 
-    expect(mockExecute).toHaveBeenCalledTimes(2)
+    expect(mockExecute).toHaveBeenCalledTimes(ROLE_SWAP_CALLS + 2)
   })
 
-  it('executes no config when neither userId nor inviteToken is given', async () => {
+  it('executes only the role swap when neither userId nor inviteToken is given', async () => {
     await withDbSession({}, async () => {})
 
-    expect(mockExecute).not.toHaveBeenCalled()
+    expect(mockExecute).toHaveBeenCalledTimes(ROLE_SWAP_CALLS)
   })
 
   it('returns the callback return value', async () => {
@@ -105,45 +119,45 @@ describe('withUserDb', () => {
     expect(result).toBe('result')
   })
 
-  it('sets exactly one config (userId)', async () => {
+  it('sets role swap + userId config', async () => {
     await withUserDb('user-99', async () => {})
 
-    expect(mockExecute).toHaveBeenCalledOnce()
+    expect(mockExecute).toHaveBeenCalledTimes(ROLE_SWAP_CALLS + 1)
   })
 })
 
 describe('withOptionalUserDb', () => {
-  it('sets userId when provided', async () => {
+  it('sets role swap + userId when provided', async () => {
     await withOptionalUserDb('u1', async () => {})
 
-    expect(mockExecute).toHaveBeenCalledOnce()
+    expect(mockExecute).toHaveBeenCalledTimes(ROLE_SWAP_CALLS + 1)
   })
 
-  it('sets no config when userId is null', async () => {
+  it('still swaps role when userId is null', async () => {
     await withOptionalUserDb(null, async () => {})
 
-    expect(mockExecute).not.toHaveBeenCalled()
+    expect(mockExecute).toHaveBeenCalledTimes(ROLE_SWAP_CALLS)
   })
 
-  it('sets no config when userId is undefined', async () => {
+  it('still swaps role when userId is undefined', async () => {
     await withOptionalUserDb(undefined, async () => {})
 
-    expect(mockExecute).not.toHaveBeenCalled()
+    expect(mockExecute).toHaveBeenCalledTimes(ROLE_SWAP_CALLS)
   })
 })
 
 describe('withInviteDb', () => {
-  it('sets exactly one config (inviteToken)', async () => {
+  it('sets role swap + inviteToken config', async () => {
     await withInviteDb('tok-abc', async () => {})
 
-    expect(mockExecute).toHaveBeenCalledOnce()
+    expect(mockExecute).toHaveBeenCalledTimes(ROLE_SWAP_CALLS + 1)
   })
 })
 
 describe('withUserInviteDb', () => {
-  it('sets both userId and inviteToken configs', async () => {
+  it('sets role swap + userId + inviteToken configs', async () => {
     await withUserInviteDb('u1', 'tok-1', async () => {})
 
-    expect(mockExecute).toHaveBeenCalledTimes(2)
+    expect(mockExecute).toHaveBeenCalledTimes(ROLE_SWAP_CALLS + 2)
   })
 })
