@@ -287,3 +287,33 @@ export function weeklyDigestEmail({
     `),
   };
 }
+
+export function ownershipTransferredEmail({
+  recipientName,
+  workspaceName,
+  previousOwnerName,
+  demotedTo,
+}: {
+  recipientName: string;
+  workspaceName: string;
+  previousOwnerName: string;
+  demotedTo: string;
+}): string {
+  const demotedLabel =
+    demotedTo === "admin" ? "admin"
+    : demotedTo === "member" ? "member"
+    : "guest";
+
+  return layout(`
+    <p style="margin:0 0 20px 0;font-size:20px;font-weight:600;color:#ffffff;">You're now the workspace owner</p>
+    <p style="margin:0 0 24px 0;font-size:14px;color:#a1a1aa;line-height:1.6;">
+      Hi <strong style="color:#e4e4e7;">${recipientName}</strong> — <strong style="color:#e4e4e7;">${previousOwnerName}</strong> transferred ownership of
+      <strong style="color:#e4e4e7;">${workspaceName}</strong> to you.
+      They are now a <strong style="color:#e4e4e7;">${demotedLabel}</strong>.
+    </p>
+    <div style="background:#1c1c1f;border:1px solid #27272a;border-radius:8px;padding:12px 16px;margin-bottom:4px;">
+      <p style="margin:0;font-size:12px;color:#71717a;">As owner, you control workspace settings, billing, and ownership.</p>
+    </div>
+    ${button("Open workspace", `${APP_URL}/dashboard`)}
+  `);
+}
