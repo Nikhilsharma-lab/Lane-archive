@@ -166,6 +166,135 @@ Rule established 2026-04-28 (C1 session) after two occurrences
 within same session: auth.ts (3 divergences caught at PART 2a)
 and layout.tsx (try/catch redirect-swallow caught at PART 2d).
 
+**Schema reads in test composition recon.** Test composition (unit
+or integration) often uses Drizzle queries that depend on property
+names diverging from SQL columns. The general "Column-name
+verification before raw SQL composition" rule above covers raw SQL
+but not Drizzle property paths; the "Pre-edit composition
+discipline" rule above covers code under modification but not
+new test files composed top-down from action specs.
+
+Before composing test bodies that use Drizzle property paths on:
+  - tables in the dual-naming list (workspaces/organizations,
+    teams/projects, teamMemberships/projectMembers)
+  - any FK-having table the author hasn't read recently
+  - any table with NOT NULL columns beyond id + timestamps
+
+read the actual `db/schema/<table>.ts` file and capture:
+  1. Property names (Drizzle) vs SQL column names — they diverge
+     even within the same dual-naming pair (e.g., `workspaceMembers
+     .workspaceId` reads `workspace_id`; `teamMemberships.teamId`
+     reads `project_id`)
+  2. NOT NULL constraints not covered by `.notNull()` chain
+     defaults (e.g., `teams.createdBy` NOT NULL — surfaces only
+     at INSERT time, invisible to property-name probes)
+  3. FK targets relevant to cleanup ordering (e.g., `projects
+     .created_by → profiles.id` forces teams cleanup BEFORE
+     profiles cleanup in afterEach)
+
+Compose against the schema file output, not against memory or
+against the table-name part of the dual-naming entry alone.
+
+Cost: ~5 min per FK-having or dual-named table referenced. Upside:
+catches schema-knowledge gaps at composition time rather than at
+test-execution time (where each gap = one full red-test cycle).
+
+Rule established 2026-04-29 (C2 session) after 4 schema-knowledge
+gap fixes during integration test composition: workspaceMembers
+.workspaceId vs orgId (5 occurrences within one file), teamMemberships
+.teamId vs projectId, teams.createdBy NOT NULL surfaced at INSERT,
+FK-leaf cleanup ordering with teams-before-profiles per projects
+.created_by FK. 5 retries during PART 2g triage despite the existing
+Pre-edit composition discipline rule being in place — the gaps
+were schema-property-level, not code-structure-level.
+
+**RPC body reads in PL/pgSQL recon.** Action-layer wrappers around
+SECURITY DEFINER RPCs need exact knowledge of the RPC's error-shape
+contract — RAISE EXCEPTION (catch-block branches required) or
+RETURN QUERY SELECT false, msg + RETURN (post-call branch with
+success=false required). Migration summaries describe the contract
+but ambiguously across both shapes; only the PL/pgSQL body is
+canonical.
+
+Before composing the action's catch/branch logic against:
+  - any SECURITY DEFINER RPC introduced in a recent migration
+  - any RPC whose error-shape isn't already documented in working code
+  - any RPC where the migration summary uses ambiguous phrasing
+    ("returns N error strings", "RPC raises gates")
+
+read the actual `db/migrations/NNNN_*.sql` file and capture:
+  1. Error path style — RAISE EXCEPTION (msg propagates via catch) vs
+     RETURN QUERY SELECT false, msg + RETURN (msg arrives in result row)
+  2. Returned shape on success vs failure (TABLE columns, scalar
+     returns)
+  3. Side-effect ordering (which DML fires before which RAISE / RETURN)
+     — affects whether failures roll back partial state or commit it
+
+Compose against the migration body output, not against memory or
+the migration's summary description alone.
+
+Cost: ~5 min per RPC wrapper. Upside: catches behavioral bugs in
+error handling that pass tsc + lint but ship dead-code mappings —
+exactly what would have shipped if C3's PART 2a review hadn't caught
+the misplaced RPC_ERROR_MAPPING in ownership.ts's catch block (where
+gate failures don't reach because migration 0014 RPC uses RETURN
+QUERY, not RAISE EXCEPTION).
+
+Rule established 2026-04-29 (C3 session) after recon-debt finding:
+PART 1a recon read migration 0014's signature + summary contract but
+not its body. PART 2a composition placed RPC_ERROR_MAPPING inside
+catch block matching a RAISE-style assumption. PART 2b STOP review
+caught the divergence by reading the body. Refactor at PART 2a-r
+moved mapping to success=false branch with Map.get(); 7 unit tests
+passed first run against corrected behavior. Sibling to C2's "Schema
+reads in test composition recon" sub-bullet — both extend Pre-edit
+composition discipline to specific recon classes (Drizzle property
+paths and PL/pgSQL bodies, respectively).
+
+**Enum-overlap verification across similarly-named columns.** When
+composing comparisons that cross table boundaries on similarly-named
+columns (e.g., both `profiles.role` and `workspace_members.role`
+exist), verify the enum value sets overlap before writing the
+comparison. Two columns named `role` may have entirely different enum
+members ("lead" vs "owner"), making cross-table comparisons either
+structurally impossible (tsc-caught) or worse, silently wrong (when
+overlap is partial — privilege-escalation risk). The schema-reads
+sub-rule captures property names + NOT NULL + FK; this sub-rule
+extends it to enum compatibility.
+
+Codified after C4 PART 2a caught a bug where `if (profile.role ===
+"owner")` was structurally impossible (profile.role enum lacks
+"owner") and `ADMIN_OR_OWNER` check on profile.role was a
+privilege-escalation hole. CLAUDE.md Part 19 documents the specific
+dual-enum gotcha; this sub-rule generalizes it. Cost: ~3 min per
+cross-table role/status comparison. Saves: structurally impossible
+comparisons that pass review on shape but fail at tsc, AND silent-bug
+paths where partial overlap enables wrong behavior.
+
+## Pre-push CI status check
+
+Before `git push origin main`, verify the latest CI run on main is
+green:
+
+```bash
+gh run list --branch=main --limit=1 \
+  --json status,conclusion,name,headSha
+```
+
+If the latest run is failed/cancelled, surface the failure before
+push. Don't push on top of red CI — silent-red on main means future
+contributors merge through a broken state without knowing it.
+
+Codified at C4 ship (April 29) after empirical validation across 5
+runs: C3 PART 0 recon, pre-C3 extraction PART E.7, C3 push, C4 PART 0
+recon, and the C4 push immediately following this commit. Each ran
+fast (~1s) with machine-readable JSON output. Critical caveat: PR #73
+(April 29) caught a real silent-red CI scenario (pg-tap silently
+failing since April 23 due to Migration 0014's auth.uid() not in CI
+stub) — the pre-push check would have caught this if the discipline
+had existed earlier. B3, B4, and C1 all merged through silent failure
+before the discipline was codified.
+
 ## Commit discipline
 - Claude Code does NOT commit. Every commit is manual after human review.
 - Read the full `git diff` before committing. Don't skim.

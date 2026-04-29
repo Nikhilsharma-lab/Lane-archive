@@ -4,17 +4,32 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { randomBytes } from "crypto";
 import { createClient } from "@/lib/supabase/server";
-import { invites, organizations } from "@/db/schema";
-import { eq } from "drizzle-orm";
+import { invites, organizations, teams } from "@/db/schema";
+import { eq, and } from "drizzle-orm";
 import { sendEmail, APP_URL } from "@/lib/email";
 import { inviteEmail } from "@/lib/email/templates";
 import { acceptInviteMembership, getInviteContext } from "@/lib/bootstrap-access";
 import { withAuthContext } from "@/lib/auth-context";
 
+// Spec §7/§8 enumerate only designer + PM accept flows.
+// teamRoleEnum allows lead/contributor; v1 omits them from invitable roles.
+// Future expansion: add to this list (no other code change required).
+const VALID_TEAM_ROLES = ["pm", "designer"] as const;
+type ValidTeamRole = (typeof VALID_TEAM_ROLES)[number];
+
+// Sub-path B blocking copy (Lock #3, spec §7 Philosophy A).
+// Same string for both detection paths: dup error message + ghost-user identities=[].
+// Don't leak account existence beyond next-step UX.
+const BLOCK_ERROR_COPY =
+  "An account with this email already exists. Ask your team admin to add you directly via team settings.";
+
 export async function createInvite(formData: FormData) {
   const result = await withAuthContext(async ({ profile, db }) => {
     const email = formData.get("email") as string;
     const role = (formData.get("role") as string) || "designer";
+    // Optional team payload (spec §6). Both NULL = workspace-only invite.
+    const teamId = formData.get("teamId") as string | null;
+    const teamRole = formData.get("teamRole") as string | null;
 
     if (!email) return { error: "Email is required" };
 
@@ -33,6 +48,29 @@ export async function createInvite(formData: FormData) {
       };
     }
 
+    // Team payload validation (Lock #2 sub-question — 4 distinct error cases).
+    // Pre-INSERT existence check uses user-scoped db (RLS-honoring): zero rows
+    // for both nonexistent + cross-org team_id collapse to one error message
+    // — we don't leak cross-org existence (Philosophy A consistency).
+    if (teamId && !teamRole) {
+      return { error: "Team role required for team-scoped invite" };
+    }
+    if (teamRole && !teamId) {
+      return { error: "Team required for team-scoped role" };
+    }
+    if (teamRole && !VALID_TEAM_ROLES.includes(teamRole as ValidTeamRole)) {
+      return { error: "Invalid team role" };
+    }
+    if (teamId) {
+      const [existingTeam] = await db
+        .select({ id: teams.id })
+        .from(teams)
+        .where(and(eq(teams.id, teamId), eq(teams.orgId, profile.orgId)));
+      if (!existingTeam) {
+        return { error: "Team not found in this workspace" };
+      }
+    }
+
     const token = randomBytes(32).toString("hex");
     const expiresAt = new Date();
     expiresAt.setDate(expiresAt.getDate() + 7);
@@ -45,6 +83,11 @@ export async function createInvite(formData: FormData) {
         role,
         invitedBy: profile.id,
         expiresAt,
+        // Team columns: included only when both validated above.
+        // Spread guards against undefined leaking into INSERT.
+        ...(teamId && teamRole
+          ? { teamId, teamRole: teamRole as ValidTeamRole }
+          : {}),
       });
     } catch {
       return { error: "Failed to create invite" };
@@ -95,43 +138,80 @@ export async function acceptInvite(token: string, formData: FormData) {
     return { error: "This invite was sent to a different email address" };
   }
 
-  // Sign up or sign in
+  // Sign up. Sub-path A (no account): proceeds. Sub-path B (existing account):
+  // BLOCK per spec §7 Philosophy A. Two detection paths converge to BLOCK:
+  //   1. signUp error.message contains "already registered"
+  //   2. signUp success with empty identities (Supabase ghost-user pattern)
+  // Sub-path C (email mismatch) was pre-checked above; RPC re-validates server-side.
   const { data, error } = await supabase.auth.signUp({ email, password });
-  let userId: string;
 
   if (error) {
-    if (error.message.toLowerCase().includes("already registered") || error.message.toLowerCase().includes("already been registered")) {
-      const { data: signInData, error: signInError } = await supabase.auth.signInWithPassword({ email, password });
-      if (signInError) return { error: "Account exists — wrong password. Try signing in first." };
-      if (!signInData.user) return { error: "Could not sign in" };
-      userId = signInData.user.id;
-    } else {
-      return { error: error.message };
+    if (
+      error.message.toLowerCase().includes("already registered") ||
+      error.message.toLowerCase().includes("already been registered")
+    ) {
+      return { error: BLOCK_ERROR_COPY };
     }
-  } else {
-    if (!data.user) return { error: "Signup failed" };
-    if (data.user.identities?.length === 0) {
-      const { data: signInData, error: signInError } = await supabase.auth.signInWithPassword({ email, password });
-      if (signInError) return { error: "Account exists. Try your existing password." };
-      if (!signInData.user) return { error: "Could not sign in" };
-      userId = signInData.user.id;
-    } else {
-      userId = data.user.id;
-      const { error: signInError } = await supabase.auth.signInWithPassword({ email, password });
-      if (signInError) return { error: "Account created but could not sign in. Try signing in manually." };
-    }
+    return { error: error.message };
   }
 
+  if (!data.user) return { error: "Signup failed" };
+  if (data.user.identities?.length === 0) {
+    return { error: BLOCK_ERROR_COPY };
+  }
+
+  const userId = data.user.id;
+  // Post-signup sign-in establishes session for redirect to /dashboard.
+  const { error: signInError } = await supabase.auth.signInWithPassword({ email, password });
+  if (signInError) {
+    return { error: "Account created but could not sign in. Try signing in manually." };
+  }
+
+  // RPC call with rich-payload logging (mirror C1 Lock B) + 4-case
+  // error mapping + orphaned-accept drift guard.
+  let result: { orgId: string; profileCreated: boolean };
   try {
-    await acceptInviteMembership({
-      token,
-      userId,
-      fullName,
-      email,
-    });
+    result = await acceptInviteMembership({ token, userId, fullName, email });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    return { error: msg || "Failed to accept invite" };
+    // Token NOT logged (sensitive). org_id from invite context for correlation.
+    console.error("[acceptInvite] membership RPC failed:", {
+      user_id: userId,
+      email,
+      org_id: invite.orgId,
+      error: msg,
+      timestamp: new Date().toISOString(),
+    });
+    // Map RPC error messages to user-facing copy. Branches 2-3 are
+    // race-condition coverage (invite expires/invalidates between pre-check
+    // and RPC); rare but defensive (kept per refinement #2).
+    if (msg.toLowerCase().includes("different email")) {
+      return { error: "This invite was sent to a different email address" };
+    }
+    if (msg.toLowerCase().includes("expired")) {
+      return { error: "This invite has expired. Ask your team lead to send a new one." };
+    }
+    if (msg.toLowerCase().includes("invalid invite")) {
+      return { error: "Invalid invite link" };
+    }
+    return {
+      error: "Something went wrong accepting your invite. Please try again or contact support.",
+    };
+  }
+
+  // Idempotent re-accept guard: RPC returns {orgId: null} when invite was
+  // previously accepted but no matching profile exists (drift case per
+  // migration 0013 RPC lines 65-67).
+  if (!result.orgId) {
+    console.error("[acceptInvite] orphaned-accept drift:", {
+      user_id: userId,
+      email,
+      org_id: invite.orgId,
+      timestamp: new Date().toISOString(),
+    });
+    return {
+      error: "Could not complete invite acceptance. Contact your team admin.",
+    };
   }
 
   revalidatePath("/dashboard");
