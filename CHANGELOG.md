@@ -7,6 +7,16 @@ All notable changes are documented here. Update this file with every PR before m
 
 ---
 
+## 2026-04-29 — P0 RLS structural finding filed
+
+### Filed — P0
+- **#71: RLS is currently decorative — connection role bypasses policies for all user paths.** `withUserDb` and `withUserSession` correctly set the `app.current_user_id` GUC, but the underlying connection (`systemDb` via `DATABASE_URL`) authenticates as the Supabase `postgres` role, which is a Postgres SUPERUSER. Superusers bypass RLS automatically, before any policy is evaluated. No `SET ROLE` exists anywhere in the connection chain. Every policy in 0005, 0006, 0009, and `supabase/migrations/20260412_nav_schema.sql` is decorative for user paths — today all authorization is enforced by app code only. `test/rls-visibility.test.ts` does not catch this (it tests pure-JS filtering helpers). Blocks #42 (route migration umbrella) and any policy gap fixes. Sub-finding: `notifications`, `workspace_members`, `stream_guests` have no RLS policies at all (high-risk gaps once role model is fixed); `audit_log` and `waitlist_approvals` have RLS enabled with zero policies (intentional but undocumented lockdown). Recommended fix: `SET LOCAL ROLE authenticated;` in `withDbSession` + pg-tap regression test asserting cross-org row hiding. See #71 for full reasoning + three fix options. Estimated work: ~half a day.
+
+### Docs
+- **CLAUDE.md Part 19** — added "RLS is currently decorative" infra gotcha referencing #71 with file paths, reproduction chain, and explicit "do not migrate routes for security reasons" guard until #71 closes.
+
+---
+
 ## 2026-04-28 — Phase B complete (B3 + B4) + Phase C opened (C1) — auth recovery + first integration tier
 
 ### Added
