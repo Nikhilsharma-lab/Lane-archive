@@ -866,11 +866,17 @@ The Site URL and Redirect URLs in **Supabase → Authentication → URL Configur
 
 If Site URL is wrong (e.g., stale `http://localhost:3000` on production), every password recovery / magic link email will link to localhost, breaking silently for every user. Check this before shipping any user-facing auth feature.
 
-### Production DB schema drift (open: issue #64)
+### Production DB schema drift (open: issue #64, actively breaking — see #78)
 
-As of April 2026, production `drizzle.__drizzle_migrations` is empty. Production has 39 tables but no migration history. Parts of migration 0011 are applied (`workspace_members`) but not others (`audit_log`, `waitlist_approvals`), and 0013 is entirely missing (`invites.team_id` etc.).
+As of April 2026, production `drizzle.__drizzle_migrations` is empty. Production has 39 tables but no migration history. Parts of migration 0011 are applied (`workspace_members`) but not others (`audit_log`, `waitlist_approvals`), and 0013/0014/0015 are entirely missing (`invites.team_id`, `transfer_workspace_ownership` RPC, `profiles.left_at`, `orphaned_workspaces` view).
 
 **Do not run `drizzle-kit migrate` against production** without first reconciling. It will fail immediately with "relation already exists" on all 39 tables. Read #64 for reconciliation options before any migration-apply work on production.
+
+**No longer hypothetical — actively manifesting (April 29).** Migration 0015's `profiles.left_at` column was added to the Drizzle schema but never applied to Lane App. Every `db.select().from(profiles)` started 500ing in production with `column "left_at" does not exist (code 42703)`. The dashboard layout's try/catch silently swallowed it for ~24h, but `app/(dashboard)/dashboard/page.tsx` (no try/catch) 500'd as soon as it was hit on a refresh. Filed as #78. Tonight patched by hand: `ALTER TABLE profiles ADD COLUMN IF NOT EXISTS left_at timestamptz`. Other drifted tables (workspace_members extra columns, audit_log, waitlist_approvals, invites.team_id, transfer_workspace_ownership RPC, orphaned_workspaces view) likely produce identical 500s when their respective code paths are hit.
+
+**Pre-merge gate going forward:** any PR that ships a Drizzle schema change (new column, table, or migration file under `db/migrations/`) MUST verify the corresponding migration is applied to Lane App before the PR merges to main. CI runs migrations on a clean stub container — that's necessary but NOT sufficient. The actual production check is: query Lane App's `information_schema.columns` (or `pg_class` for tables) for the new shape, confirm presence. If absent, the PR is not safe to merge — it'll auto-deploy a code/schema mismatch the moment it lands. Do this in Supabase Studio → Lane App → SQL Editor before clicking merge.
+
+**Quick patch pattern when a column is missing on prod:** `ALTER TABLE <table> ADD COLUMN IF NOT EXISTS <column> <type>` — instant for nullable columns, no rewrite. Tonight's patch took <1 second to execute. This is a triage tool to unblock the app, NOT a substitute for proper migration reconciliation. Each patch logged in #64/#78 so the eventual reconciliation knows what's already in prod.
 
 ### RLS is currently decorative — connection role bypasses policies (open: issue #71)
 
