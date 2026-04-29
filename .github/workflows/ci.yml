@@ -194,6 +194,33 @@ jobs:
       - name: Apply Lane migrations
         run: npx drizzle-kit migrate
 
+      # Codifies CLAUDE.md Part 15: "verify __drizzle_migrations row count
+      # incremented afterward; exit 0 alone is not proof of apply." Catches
+      # the drizzle-kit silent-skip class of failure that has been the
+      # root cause of pg-tap CI red since 0014/0015 landed. If migrations
+      # didn't actually apply, fail here with a clear message rather than
+      # letting pg-tap fail on missing tables with a confusing trace.
+      - name: Verify migrations applied
+        run: |
+          set -e
+          rows=$(psql "$DATABASE_URL" -tAc "SELECT count(*) FROM drizzle.__drizzle_migrations")
+          tables=$(psql "$DATABASE_URL" -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public'")
+          echo "drizzle.__drizzle_migrations rows: $rows"
+          echo "public.* table count: $tables"
+          if [ "$rows" -lt 16 ]; then
+            echo "❌ Expected at least 16 migrations applied; got $rows. drizzle-kit silently no-op'd."
+            exit 1
+          fi
+          if ! psql "$DATABASE_URL" -tAc "SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='audit_log'" | grep -q 1; then
+            echo "❌ audit_log table missing — migration 0011 did not apply."
+            exit 1
+          fi
+          if ! psql "$DATABASE_URL" -tAc "SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='profiles' AND column_name='left_at'" | grep -q 1; then
+            echo "❌ profiles.left_at column missing — migration 0015 did not apply."
+            exit 1
+          fi
+          echo "✅ Migrations verified."
+
       # Run pg-tap test files in test/sql/.
       # Covers migration tests 0011, 0013, 0014, 0015 + smoke per
       # docs/user-flows-spec.md §15 Phase B.
