@@ -140,16 +140,22 @@ jobs:
       - name: Enable pgcrypto extension
         run: psql "$DATABASE_URL" -c "CREATE EXTENSION IF NOT EXISTS pgcrypto"
 
-      # Stub Supabase's auth schema, auth.users table, and built-in roles
-      # (authenticated, anon, service_role) so migrations that reference
-      # Supabase-provisioned objects resolve.
-      # Specifically needed by migration 0011:
-      #   - 5 cross-schema FKs to auth.users(id)
-      #   - REVOKE ... FROM authenticated, anon, service_role on audit_log
+      # Stub Supabase's auth schema, auth.users table, built-in roles
+      # (authenticated, anon, service_role), and auth.uid() so migrations
+      # and pg-tap tests that reference Supabase-provisioned objects resolve.
+      # Specifically needed by:
+      #   - Migration 0011: 5 cross-schema FKs to auth.users(id);
+      #     REVOKE ... FROM authenticated, anon, service_role on audit_log.
+      #   - Migration 0014: transfer_workspace_ownership RPC calls auth.uid()
+      #     (gate check + audit_log INSERT). Test 0014 simulates auth.uid()
+      #     by setting request.jwt.claim.sub via set_config — the stub below
+      #     mirrors Supabase's GoTrue auth.uid() implementation reading from
+      #     that GUC.
       # Supabase provisions all of these via GoTrue + platform setup; vanilla
       # postgres:16 has none of them. No auth logic runs in CI — stubs exist
-      # purely so DDL parses and FKs resolve.
-      # See #61.
+      # purely so DDL parses, FKs resolve, and auth.uid() returns a uuid.
+      # See #61 (initial stub for #11/auth schema, roles, FKs).
+      # auth.uid() added later when migration 0014's RPC surfaced the gap.
       - name: Stub Supabase auth schema + roles for CI parity
         run: |
           psql "$DATABASE_URL" <<'SQL'
@@ -176,16 +182,20 @@ jobs:
           DO $$ BEGIN
             CREATE ROLE service_role NOLOGIN;
           EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+          CREATE OR REPLACE FUNCTION auth.uid() RETURNS uuid
+            LANGUAGE sql STABLE AS $$
+            SELECT nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
+          $$;
           SQL
 
-      # Apply Lane migrations 0000-0013 via drizzle-kit. Reads
+      # Apply Lane migrations 0000-0015 via drizzle-kit. Reads
       # db/migrations/meta/_journal.json which tracks numbered migrations
       # only — does NOT include dev_only_pgtap.sql (handled above).
       - name: Apply Lane migrations
         run: npx drizzle-kit migrate
 
       # Run pg-tap test files in test/sql/.
-      # Smoke test only at A1; expands to migration tests 0010-0013 per
+      # Covers migration tests 0011, 0013, 0014, 0015 + smoke per
       # docs/user-flows-spec.md §15 Phase B.
       - run: npm run test:sql
 
