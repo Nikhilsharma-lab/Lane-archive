@@ -166,6 +166,48 @@ Rule established 2026-04-28 (C1 session) after two occurrences
 within same session: auth.ts (3 divergences caught at PART 2a)
 and layout.tsx (try/catch redirect-swallow caught at PART 2d).
 
+**Schema reads in test composition recon.** Test composition (unit
+or integration) often uses Drizzle queries that depend on property
+names diverging from SQL columns. The general "Column-name
+verification before raw SQL composition" rule above covers raw SQL
+but not Drizzle property paths; the "Pre-edit composition
+discipline" rule above covers code under modification but not
+new test files composed top-down from action specs.
+
+Before composing test bodies that use Drizzle property paths on:
+  - tables in the dual-naming list (workspaces/organizations,
+    teams/projects, teamMemberships/projectMembers)
+  - any FK-having table the author hasn't read recently
+  - any table with NOT NULL columns beyond id + timestamps
+
+read the actual `db/schema/<table>.ts` file and capture:
+  1. Property names (Drizzle) vs SQL column names — they diverge
+     even within the same dual-naming pair (e.g., `workspaceMembers
+     .workspaceId` reads `workspace_id`; `teamMemberships.teamId`
+     reads `project_id`)
+  2. NOT NULL constraints not covered by `.notNull()` chain
+     defaults (e.g., `teams.createdBy` NOT NULL — surfaces only
+     at INSERT time, invisible to property-name probes)
+  3. FK targets relevant to cleanup ordering (e.g., `projects
+     .created_by → profiles.id` forces teams cleanup BEFORE
+     profiles cleanup in afterEach)
+
+Compose against the schema file output, not against memory or
+against the table-name part of the dual-naming entry alone.
+
+Cost: ~5 min per FK-having or dual-named table referenced. Upside:
+catches schema-knowledge gaps at composition time rather than at
+test-execution time (where each gap = one full red-test cycle).
+
+Rule established 2026-04-29 (C2 session) after 4 schema-knowledge
+gap fixes during integration test composition: workspaceMembers
+.workspaceId vs orgId (5 occurrences within one file), teamMemberships
+.teamId vs projectId, teams.createdBy NOT NULL surfaced at INSERT,
+FK-leaf cleanup ordering with teams-before-profiles per projects
+.created_by FK. 5 retries during PART 2g triage despite the existing
+Pre-edit composition discipline rule being in place — the gaps
+were schema-property-level, not code-structure-level.
+
 ## Commit discipline
 - Claude Code does NOT commit. Every commit is manual after human review.
 - Read the full `git diff` before committing. Don't skim.
