@@ -208,6 +208,49 @@ FK-leaf cleanup ordering with teams-before-profiles per projects
 Pre-edit composition discipline rule being in place — the gaps
 were schema-property-level, not code-structure-level.
 
+**RPC body reads in PL/pgSQL recon.** Action-layer wrappers around
+SECURITY DEFINER RPCs need exact knowledge of the RPC's error-shape
+contract — RAISE EXCEPTION (catch-block branches required) or
+RETURN QUERY SELECT false, msg + RETURN (post-call branch with
+success=false required). Migration summaries describe the contract
+but ambiguously across both shapes; only the PL/pgSQL body is
+canonical.
+
+Before composing the action's catch/branch logic against:
+  - any SECURITY DEFINER RPC introduced in a recent migration
+  - any RPC whose error-shape isn't already documented in working code
+  - any RPC where the migration summary uses ambiguous phrasing
+    ("returns N error strings", "RPC raises gates")
+
+read the actual `db/migrations/NNNN_*.sql` file and capture:
+  1. Error path style — RAISE EXCEPTION (msg propagates via catch) vs
+     RETURN QUERY SELECT false, msg + RETURN (msg arrives in result row)
+  2. Returned shape on success vs failure (TABLE columns, scalar
+     returns)
+  3. Side-effect ordering (which DML fires before which RAISE / RETURN)
+     — affects whether failures roll back partial state or commit it
+
+Compose against the migration body output, not against memory or
+the migration's summary description alone.
+
+Cost: ~5 min per RPC wrapper. Upside: catches behavioral bugs in
+error handling that pass tsc + lint but ship dead-code mappings —
+exactly what would have shipped if C3's PART 2a review hadn't caught
+the misplaced RPC_ERROR_MAPPING in ownership.ts's catch block (where
+gate failures don't reach because migration 0014 RPC uses RETURN
+QUERY, not RAISE EXCEPTION).
+
+Rule established 2026-04-29 (C3 session) after recon-debt finding:
+PART 1a recon read migration 0014's signature + summary contract but
+not its body. PART 2a composition placed RPC_ERROR_MAPPING inside
+catch block matching a RAISE-style assumption. PART 2b STOP review
+caught the divergence by reading the body. Refactor at PART 2a-r
+moved mapping to success=false branch with Map.get(); 7 unit tests
+passed first run against corrected behavior. Sibling to C2's "Schema
+reads in test composition recon" sub-bullet — both extend Pre-edit
+composition discipline to specific recon classes (Drizzle property
+paths and PL/pgSQL bodies, respectively).
+
 ## Commit discipline
 - Claude Code does NOT commit. Every commit is manual after human review.
 - Read the full `git diff` before committing. Don't skim.
