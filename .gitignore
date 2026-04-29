@@ -8,6 +8,7 @@ dist/
 TODO.md
 .claude/launch.json
 .claude/settings.local.json
+.claude/scheduled_tasks.lock
 e2e/.auth/*
 !e2e/.auth/.gitkeep
 playwright-report/

@@ -2,7 +2,7 @@
 
 **Status:** Pre-launch, live GTM
 **Current Sprint:** Week 7.5 User Flow Foundation — Phase B complete (migrations 0011-0015), Phase C COMPLETE (auth + invites + ownership + members action layers + integration tier extension); Week 7.5c UI work begins next session (see `docs/ROADMAP.md`)
-**Last Updated:** April 29, 2026 — Phase C COMPLETE with C4 members session shipping leaveWorkspace + removeMember actions. C4 commits: 003bcd8 (feat) + d3b671a (test) + Commit C (docs sync). 251 total assertions (183 unit + 8 integration + 60 pg-tap). Part 16 reflects git main post-Phase C close. WORKING-RULES adds 2 rules: "Enum-overlap verification across similarly-named columns" (sibling sub-bullet under Pre-edit composition discipline) + "Pre-push CI status check" (standalone rule, empirically validated across 5 runs).
+**Last Updated:** April 30, 2026 — Infra hygiene session post-Phase C close. Closed #35 + #59 (verified shipped). Filed #83 (Dependabot triage tracker, deferred). Verified PR #84 coverage (68.24%/70.08%/43.2%/68.44% all pass) — blocked on admin branch-protection update per #85. Verified #47 (UPSTASH NOT set in Vercel Production — rate limiting unconfigured). Cleaned 3 stale remote branches. 3 unpushed local commits sit on main (gitignore, CHANGELOG, ROADMAP pointer) — will piggyback on next branch cut. No code changes.
 
 > Business context, pricing, GTM, and founder details are in CLAUDE.local.md (gitignored).
 > For a chronological record of what shipped and when, see CHANGELOG.md.
