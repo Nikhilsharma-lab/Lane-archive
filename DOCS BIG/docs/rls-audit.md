@@ -1,8 +1,21 @@
 # Lane — RLS Audit
 
-**Date:** April 17, 2026
+**Date:** April 17, 2026 (original) — **April 29, 2026 (status update)**
 **Item:** 12 (Week 2)
-**Status:** Audit complete. Migration plan ready for execution.
+**Status:** ⚠️ **BLOCKED on #71** — see preamble below before acting on this doc.
+
+---
+
+## ⚠️ April 29, 2026 — Preamble: this audit's premise is currently wrong
+
+A session-driven verification on 2026-04-29 discovered that **RLS is not firing for any user request today**. Both `withUserDb` and `withUserSession` (`db/user.ts`) correctly set the `app.current_user_id` GUC, but the underlying connection (`systemDb` via `DATABASE_URL`) authenticates as the Supabase `postgres` role, which is a Postgres SUPERUSER. Superusers bypass RLS automatically, before any policy fires. No `SET ROLE` exists anywhere in the connection chain.
+
+Implication for this doc:
+- The Tier 1 / Tier 2 route migration backlog is **not currently a security uplift** — migrating from `db` to `withUserDb` is a code-organization change until the role model is fixed.
+- The "policy gap check" recommended below was executed; results are inlined as a corrected coverage table (see "Coverage check — corrected" below).
+- Do not act on the migration plan in this doc until **issue #71** is resolved.
+
+Filed as **issue #71** with three fix options + recommended sequence (regression test first, then `SET LOCAL ROLE authenticated;` in `withDbSession`, then caller audit, then this doc's backlog).
 
 ---
 
@@ -173,23 +186,34 @@ These display org data. Lower risk (behind auth middleware) but should be RLS-en
 
 All new columns are on the `requests` table, which has a `FOR ALL` policy checking `is_current_org_member(org_id)`. Column-level changes don't require new policies. No gaps.
 
-### Tables potentially missing RLS
+### Tables potentially missing RLS — checked April 29, 2026
 
-These tables have `org_id` or user-scoped data but may not have `ENABLE ROW LEVEL SECURITY` or `CREATE POLICY` statements. Needs targeted verification:
+The 11 tables originally flagged here were verified by `grep -nE "ALTER TABLE.*<tbl>.*ENABLE ROW LEVEL SECURITY|CREATE POLICY .* ON (public\.)?<tbl>"` across `db/migrations/*.sql` and `supabase/migrations/*.sql`. Coverage is better than the original audit assumed:
 
-- `cycles`
-- `notifications`
-- `stickies`
-- `published_views`
-- `initiatives`
-- `notification_preferences`
-- `activity_log`
-- `iterations`
-- `workspace_members` (composite key table)
-- `project_members` (composite key table)
-- `stream_guests` (composite key table)
+| Table | RLS | Policy | Source | Status |
+|---|---|---|---|---|
+| `cycles` | ✅ | ✅ `cycles_org_access` | 0009 | Covered |
+| `stickies` | ✅ | ✅ `stickies_org_access` | 0009 | Covered |
+| `published_views` | ✅ | ✅ `published_views_org_access` | 0009 | Covered |
+| `initiatives` | ✅ | ✅ `initiatives_org_access` | 0009 | Covered |
+| `notification_preferences` | ✅ | ✅ `notification_preferences_self_access` | 0009 | Covered |
+| `activity_log` | ✅ | ✅ `activity_log_request_access` | 0009 | Covered |
+| `iterations` | ✅ | ✅ `iterations_request_access` | 0009 | Covered |
+| `project_members` | ✅ | ✅ `project_members_project_org_access` | 0009 | Covered |
+| `notifications` | ❌ | ❌ | — | **Gap (high — recipient_id user-private)** |
+| `workspace_members` | ❌ | ❌ | — | **Gap (high — workspace membership)** |
+| `stream_guests` | ❌ | ❌ | — | **Gap (medium — invite mappings)** |
 
-**Recommended action:** Run a targeted grep for each table name against the migration files. For any table with RLS enabled but no policies, either add a policy or document the gap. For tables without RLS enabled at all, decide whether they need it (org-scoped data = yes, system-only data = maybe not).
+Two additional tables (added in 0011) have RLS enabled with **zero policies + REVOKE UPDATE/DELETE**, indicating intentional service-role-only lockdown but no comment confirming intent:
+
+| Table | Status |
+|---|---|
+| `audit_log` | Locked (intentional, undocumented — add comment or `USING (false)` policy) |
+| `waitlist_approvals` | Locked (intentional, undocumented — same) |
+
+Plus a meta-finding worth noting: `requests` has **4 stacked SELECT policies that OR together** — `requests_org_access` (0005) + `members_see_team_streams` + `admins_see_all` + `guests_see_invited_streams` (`supabase/migrations/20260412_nav_schema.sql`). Probably intentional (different roles, different paths) but the most complex policy stack in the codebase and worth pinning with a pg-tap test.
+
+**Recommended action (blocked on #71):** After #71's role-model fix lands, ship a single migration that adds policies for the 3 gaps and lockdown comments for the 2 intentionally-locked tables, plus pg-tap tests covering all 5 + the `requests` 4-policy stack.
 
 ---
 

@@ -14,6 +14,8 @@ All notable changes are documented here. Update this file with every PR before m
 
 ### Docs
 - **CLAUDE.md Part 19** — added "RLS is currently decorative" infra gotcha referencing #71 with file paths, reproduction chain, and explicit "do not migrate routes for security reasons" guard until #71 closes.
+- **`DOCS BIG/docs/rls-audit.md`** — added April 29 preamble pointing to #71; corrected the "Tables potentially missing RLS" section with a verified coverage table (8 of 11 originally flagged tables are covered by 0009; 3 real gaps: `notifications`, `workspace_members`, `stream_guests`; 2 intentional-but-undocumented lockdowns: `audit_log`, `waitlist_approvals`); noted the 4-policy stack on `requests` as a future pg-tap test target.
+- **#42 (route migration umbrella)** — added comment marking it blocked on #71 with recommended sequence.
 
 ---
 
