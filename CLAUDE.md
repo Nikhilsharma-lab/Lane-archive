@@ -869,6 +869,18 @@ As of April 2026, production `drizzle.__drizzle_migrations` is empty. Production
 
 **Do not run `drizzle-kit migrate` against production** without first reconciling. It will fail immediately with "relation already exists" on all 39 tables. Read #64 for reconciliation options before any migration-apply work on production.
 
+### RLS is currently decorative — connection role bypasses policies (open: issue #71)
+
+`withUserDb` and `withUserSession` correctly set the `app.current_user_id` GUC, but the underlying connection (`systemDb` via `DATABASE_URL`) authenticates as the Supabase `postgres` role, which is a Postgres **SUPERUSER**. Superusers bypass RLS automatically, before any policy fires. No `SET ROLE` exists anywhere in the connection chain (`grep -rnE "SET ROLE|setRole" --include="*.ts" lib/ db/ app/` returns zero hits).
+
+Implication: every policy defined in `0005_brisk_canary.sql`, `0006_alert_rls_tighten.sql`, `0009_rls_coverage_0007.sql`, and `supabase/migrations/20260412_nav_schema.sql` is **decorative** for user-facing paths. Today, all authorization is enforced by app code only. The comment in `db/index.ts:7-11` implying `withUserDb` enforces RLS while `@/db` bypasses is misleading — both bypass.
+
+`test/rls-visibility.test.ts` does not catch this — it tests pure-JS filtering helpers in `lib/nav/visibility.ts`, not database enforcement. There is currently no test in the repo that would fail if every policy were dropped.
+
+**Do not** add new RLS policies, migrate routes from `@/db` to `withUserDb` for security reasons, or close #42 until #71 is resolved — those changes are code-organization only, not security uplift, while the role model is broken. Recommended fix: `SET LOCAL ROLE authenticated;` inside `withDbSession`'s transaction (and equivalent `SET SESSION ROLE` in `withUserSession`), plus a pg-tap regression test that asserts cross-org row hiding under a non-superuser role with the GUC set. See #71 for full reasoning + three fix options.
+
+Sub-finding (also blocked by #71): `notifications`, `workspace_members`, `stream_guests` have no RLS policies at all (high-risk gaps once the role model is fixed). `audit_log` and `waitlist_approvals` have RLS enabled with zero policies — intentional service-role-only lockdown but undocumented; add a comment or explicit `USING (false)` policy for clarity.
+
 ### profiles.role vs workspace_members.role enum mismatch
 
 Two distinct enums:
