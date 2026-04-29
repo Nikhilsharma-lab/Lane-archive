@@ -251,6 +251,50 @@ reads in test composition recon" sub-bullet — both extend Pre-edit
 composition discipline to specific recon classes (Drizzle property
 paths and PL/pgSQL bodies, respectively).
 
+**Enum-overlap verification across similarly-named columns.** When
+composing comparisons that cross table boundaries on similarly-named
+columns (e.g., both `profiles.role` and `workspace_members.role`
+exist), verify the enum value sets overlap before writing the
+comparison. Two columns named `role` may have entirely different enum
+members ("lead" vs "owner"), making cross-table comparisons either
+structurally impossible (tsc-caught) or worse, silently wrong (when
+overlap is partial — privilege-escalation risk). The schema-reads
+sub-rule captures property names + NOT NULL + FK; this sub-rule
+extends it to enum compatibility.
+
+Codified after C4 PART 2a caught a bug where `if (profile.role ===
+"owner")` was structurally impossible (profile.role enum lacks
+"owner") and `ADMIN_OR_OWNER` check on profile.role was a
+privilege-escalation hole. CLAUDE.md Part 19 documents the specific
+dual-enum gotcha; this sub-rule generalizes it. Cost: ~3 min per
+cross-table role/status comparison. Saves: structurally impossible
+comparisons that pass review on shape but fail at tsc, AND silent-bug
+paths where partial overlap enables wrong behavior.
+
+## Pre-push CI status check
+
+Before `git push origin main`, verify the latest CI run on main is
+green:
+
+```bash
+gh run list --branch=main --limit=1 \
+  --json status,conclusion,name,headSha
+```
+
+If the latest run is failed/cancelled, surface the failure before
+push. Don't push on top of red CI — silent-red on main means future
+contributors merge through a broken state without knowing it.
+
+Codified at C4 ship (April 29) after empirical validation across 5
+runs: C3 PART 0 recon, pre-C3 extraction PART E.7, C3 push, C4 PART 0
+recon, and the C4 push immediately following this commit. Each ran
+fast (~1s) with machine-readable JSON output. Critical caveat: PR #73
+(April 29) caught a real silent-red CI scenario (pg-tap silently
+failing since April 23 due to Migration 0014's auth.uid() not in CI
+stub) — the pre-push check would have caught this if the discipline
+had existed earlier. B3, B4, and C1 all merged through silent failure
+before the discipline was codified.
+
 ## Commit discipline
 - Claude Code does NOT commit. Every commit is manual after human review.
 - Read the full `git diff` before committing. Don't skim.
