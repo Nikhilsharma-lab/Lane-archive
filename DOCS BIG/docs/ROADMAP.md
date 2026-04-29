@@ -6,7 +6,7 @@
 **Re-scope checkpoint:** End of week 4
 **Source:** Built collaboratively from Phases 1-4 of the April 14 roadmap session. See CLAUDE.md for full context on vocabulary lock and build rules.
 
-> **Next session:** C2 — Update `app/actions/invites.ts` per spec — team payload + idempotent accept_invite_membership with team_role population (Path C from B2 migration 0013). Parallel Vitest integration tests against real lane dev DB. (~2 hours estimated). Prerequisite: C1 shipped (auth action layer + first integration tier complete; ensureBootstrapped pattern documented for invite-accept reuse). Phase B database foundation complete (migrations 0011-0015 all applied with 60 pg-tap assertions). Phase C is the strict-dependency action layer: server actions for auth (✓), invites, ownership, members must be correct and tested before UI work in Phase D begins.
+> **Next session:** Phase D / Week 7.5c — UI work. Phase C COMPLETE (April 29, 251 assertions: 183 unit + 8 integration + 60 pg-tap). All four server actions shipped: C1 auth, C2 invites, C3 ownership, C4 members. The action layer is now correct and tested; UI work consumes those actions. Open infra blockers handed to admin (PR #84 ci-quality-gates, #85 branch protection, #68 repo About) — non-blocking for UI work. Production schema drift (#64/#78) actively manifesting on routes that hit drifted columns; new UI work touching `workspace_members`, `audit_log`, `transfer_workspace_ownership` RPC, or `orphaned_workspaces` view should expect 500s in production until reconciliation lands (Lane Dev is current). Start by reading `nav-spec.md` and `onboarding-spec.md` before touching navigation, sidebar, or onboarding screens.
 
 ---
 
