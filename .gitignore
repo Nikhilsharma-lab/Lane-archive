@@ -13,6 +13,7 @@ e2e/.auth/*
 !e2e/.auth/.gitkeep
 playwright-report/
 test-results/
+coverage/
 
 # Internal working documents — not for public repo
 CLAUDE.local.md
