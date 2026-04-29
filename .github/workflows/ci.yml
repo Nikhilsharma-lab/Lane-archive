@@ -194,30 +194,6 @@ jobs:
       - name: Apply Lane migrations
         run: npx drizzle-kit migrate
 
-      # Grant table privileges to authenticated/anon/service_role on the
-      # public schema. Supabase provisions these by default; vanilla
-      # postgres:16 does not. Required by:
-      #   - test_issue_71_rls_role_enforcement.sql: SET LOCAL ROLE
-      #     authenticated then SELECT public.requests — fails with
-      #     "permission denied for table requests" without these grants.
-      # Mirrors Supabase's default postgres init grants. See #71.
-      #
-      # Re-applies migration 0011's REVOKE on audit_log after the
-      # blanket GRANT — otherwise GRANT ALL would silently undo the
-      # append-only invariant 0011 enforces.
-      - name: Grant Supabase-default privileges to auth roles
-        run: |
-          psql "$DATABASE_URL" <<'SQL'
-          GRANT USAGE ON SCHEMA public TO authenticated, anon, service_role;
-          GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO authenticated, anon, service_role;
-          GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO authenticated, anon, service_role;
-          GRANT ALL PRIVILEGES ON ALL FUNCTIONS IN SCHEMA public TO authenticated, anon, service_role;
-          ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL PRIVILEGES ON TABLES TO authenticated, anon, service_role;
-          ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL PRIVILEGES ON SEQUENCES TO authenticated, anon, service_role;
-          ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL PRIVILEGES ON FUNCTIONS TO authenticated, anon, service_role;
-          REVOKE UPDATE, DELETE ON public.audit_log FROM authenticated, anon, service_role;
-          SQL
-
       # Run pg-tap test files in test/sql/.
       # Covers migration tests 0011, 0013, 0014, 0015 + smoke per
       # docs/user-flows-spec.md §15 Phase B.
