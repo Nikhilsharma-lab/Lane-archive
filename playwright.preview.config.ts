@@ -20,6 +20,20 @@ if (!BASE_URL) {
   );
 }
 
+// Vercel Deployment Protection bypass for CI. When the project has
+// "Vercel Authentication" turned on for previews (default for paid teams),
+// requests to the preview URL get redirected to Vercel's SSO. The bypass
+// secret is the documented escape hatch for CI bots:
+// https://vercel.com/docs/deployment-protection/methods-to-bypass-deployment-protection/protection-bypass-automation
+//
+// Generate via: Vercel project → Settings → Deployment Protection →
+// "Protection Bypass for Automation" → "Generate Secret". Copy to GitHub
+// Actions secret VERCEL_AUTOMATION_BYPASS_SECRET. Without it, preview-smoke
+// will fail every run with a Vercel SSO page instead of Lane content.
+//
+// We always send the header (no-op when protection is off, required when on).
+const BYPASS_SECRET = process.env.VERCEL_AUTOMATION_BYPASS_SECRET;
+
 export default defineConfig({
   testDir: "./e2e",
   testMatch: /preview-smoke\.spec\.ts$/,
@@ -31,6 +45,9 @@ export default defineConfig({
   use: {
     baseURL: BASE_URL,
     trace: "on-first-retry",
+    extraHTTPHeaders: BYPASS_SECRET
+      ? { "x-vercel-protection-bypass": BYPASS_SECRET }
+      : undefined,
   },
   projects: [
     {

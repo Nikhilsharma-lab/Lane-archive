@@ -63,9 +63,18 @@ jobs:
       # BASE_URL is consumed by playwright.preview.config.ts (which fails
       # fast if it's missing — explicit better than silently smoke-testing
       # localhost).
+      #
+      # VERCEL_AUTOMATION_BYPASS_SECRET is required when the project has
+      # Vercel Deployment Protection enabled for previews — without it,
+      # all requests redirect to Vercel SSO and tests fail against the
+      # wrong page. Generate via project Settings → Deployment Protection →
+      # "Protection Bypass for Automation" → Generate Secret, then store
+      # as a GitHub Actions secret. If protection is off this can be empty;
+      # the test config gracefully skips the header in that case.
       - name: Run preview smoke
         env:
           BASE_URL: ${{ github.event.deployment_status.target_url }}
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
         run: npx playwright test --config=playwright.preview.config.ts
 
       - uses: actions/upload-artifact@v7
