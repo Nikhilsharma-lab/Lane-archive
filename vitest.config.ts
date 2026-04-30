@@ -10,6 +10,16 @@ export default defineConfig({
     globals: true,
     include: ['**/*.{test,spec}.{ts,tsx}'],
     exclude: ['**/node_modules/**', '**/e2e/**', '**/.next/**', '**/test/integration/**'],
+    coverage: {
+      provider: 'v8',
+      reporter: ['text', 'html', 'json-summary'],
+      thresholds: {
+        statements: 65,
+        branches: 65,
+        functions: 40,
+        lines: 65,
+      },
+    },
   },
   resolve: {
     alias: {
