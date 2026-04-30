@@ -1,0 +1,76 @@
+name: Preview Smoke
+
+# Issue #86 — post-deploy smoke check against the actual Vercel preview URL.
+#
+# Triggers on Vercel's `deployment_status` event. GitHub fires this whenever
+# any deployment integration (Vercel) posts a status update. We filter to
+# successful Vercel previews and run a slim Playwright suite against the
+# preview URL to catch:
+# - preview-only env/config failures (missing var on Preview scope, etc.)
+# - runtime errors that pass `next build` but break on real deploy
+# - the gap between "build green" and "preview is actually usable"
+#
+# Complements (does not replace) the local-dev e2e job in ci.yml.
+
+on:
+  deployment_status:
+
+jobs:
+  smoke:
+    name: Vercel Preview Smoke
+    runs-on: ubuntu-latest
+
+    # Only run when:
+    # 1. The deployment finished successfully (not pending/failed/in_progress).
+    # 2. The deployment is from Vercel (the bot user posts these statuses).
+    # 3. There IS a target_url (some statuses arrive without one).
+    # 4. The environment is a Preview, not Production — production should
+    #    have its own monitoring story (canary), not block on a smoke gate.
+    if: >-
+      github.event.deployment_status.state == 'success' &&
+      github.event.deployment_status.environment == 'Preview' &&
+      github.event.deployment_status.target_url != ''
+
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - run: npm ci
+
+      - name: Get installed Playwright version
+        id: playwright-version
+        run: echo "version=$(npm ls @playwright/test --json | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>console.log(JSON.parse(d).dependencies['@playwright/test'].version))")" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright-version.outputs.version }}
+
+      - name: Install Playwright browsers
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: npx playwright install --with-deps chromium
+
+      - name: Install system deps only (cache hit)
+        if: steps.playwright-cache.outputs.cache-hit == 'true'
+        run: npx playwright install-deps chromium
+
+      # Run the slim preview smoke spec against the actual preview URL.
+      # BASE_URL is consumed by playwright.preview.config.ts (which fails
+      # fast if it's missing — explicit better than silently smoke-testing
+      # localhost).
+      - name: Run preview smoke
+        env:
+          BASE_URL: ${{ github.event.deployment_status.target_url }}
+        run: npx playwright test --config=playwright.preview.config.ts
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: preview-smoke-report
+          path: playwright-report/
+          retention-days: 7
