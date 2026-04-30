@@ -7,6 +7,39 @@ All notable changes are documented here. Update this file with every PR before m
 
 ---
 
+## 2026-04-30 — Infra hygiene: stale branch cleanup + open-issue triage + PR #84 verification
+
+### Closed
+- **#35 (CRON_SECRET in Vercel Production).** Verified via `vercel env ls production`: `CRON_SECRET` is present in Production scope (created 22d ago). Closed with verification note.
+- **#59 (separate dev from prod Supabase).** Already shipped April 19 per CHANGELOG ("Pre-customer security sweep — Dependabot cleared, pool fix, API key fix, dev/staging Supabase split"). Closed as already-done with reference to CLAUDE.md Part 19 "Production deployment targets".
+
+### Filed
+- **#83 (chore(deps): triage Dependabot alerts #4 uuid + #5 postcss + invalid `^8.5.12` pin).** Documents low real exposure for both moderate alerts: postcss XSS doesn't apply to Lane's CSS-stringification surface (Lane has none); uuid bounds-check bug requires v3/v5/v6 with custom buffer (resend → svix → uuid@10.0.0 doesn't take that path). Also captures the related `package.json` invalid-pin tech debt: postcss `^8.5.12`, @tailwindcss/postcss `^4.2.4`, resend `^6.12.2`, shadcn `^4.6.0` all reference unpublished versions, producing `npm error ELSPROBLEMS` on `npm ls`. Triage decision: defer to upstream bumps; revisit if CVEs escalate. Issue stays open as a tracker.
+- **#90 (Vercel preview protection blocks smoke test runner — add bypass secret).** Filed during PR #89 root-cause investigation. PR #89 smoke test fails because the Vercel preview is gated by Vercel Deployment Protection; CI runner gets HTTP 401 with `<title>Authentication Required</title>` for both `/` and `/login`. Test design is correct — the gap is the CI ↔ Vercel-protection bridge. Implementation: generate "Protection Bypass for Automation" secret in Vercel Settings → Deployment Protection → store as GitHub repo secret `VERCEL_AUTOMATION_BYPASS_SECRET` → modify `.github/workflows/preview-smoke.yml` and `playwright.preview.config.ts` to pass `x-vercel-protection-bypass` header. Reference: https://vercel.com/docs/security/deployment-protection/methods-to-bypass-deployment-protection. Blocks PR #89 merge until configured. Free side-effect of investigation: the homepage assertion `expect(response.status()).toBeLessThan(500)` was vacuously passing on 401 (401 < 500), which means the homepage check has been a noop signal even when the smoke fix lands — worth tightening to status `=== 200` post-bypass.
+
+### Investigated
+- **PR #89 (ci: Vercel preview smoke check, closes #86) — root cause.** Failing `Vercel Preview Smoke` check traced to Vercel Deployment Protection blocking the CI runner. Direct curl of preview URL `https://lane-jmcrsacvy-hinikhilsharma-1847s-projects.vercel.app/login` returns HTTP 401 with `<title>Authentication Required</title>` — the runner never reaches Lane's app code. Local source `app/(auth)/login/page.tsx:41` does contain the asserted text `<CardDescription>Sign in to your workspace</CardDescription>`; assertion is correct, the page just isn't reachable from the runner. NOT related to #78 / `profiles.left_at` cascade as initially hypothesized. PR #89 commented with full investigation; #90 filed for the bypass-secret implementation; PR #89 held until #90 lands. Recommendation: do NOT merge PR #89 until #90 is closed (would land a permanently-failing CI check, training contributors to ignore CI signals — anti-pattern that PR #73's "Pre-push CI status check" rule was codified to prevent).
+
+### Verified
+- **PR #84 (ci: harden quality gates) — coverage thresholds.** Local run via `npm run test:coverage` on the codex branch: 14 test files passed, 183 tests passed, 6.03s. All 4 thresholds met — Statements 68.24% (req 65%, +3.24), Branches 70.08% (req 65%, +5.08), Functions 43.2% (req 40%, +3.2), Lines 68.44% (req 65%, +3.44). Functions margin (+3.2) is tight; new uncovered functions in upcoming PRs could dip below the floor. Verification posted to PR #84 as a reviewer-facing comment so admin merge can proceed once branch protection updates per #85.
+- **#47 (Upstash Redis env vars in Vercel Production) — verification finding.** Ran `vercel env ls production` (names-only, no plaintext secrets per CLAUDE.md Part 19 secret-handling rules): **`UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` are NOT set in Production**. Implication: rate limiting on all 11 AI routes (Item 13, shipped April 18) is not configured in production — calls will either no-op or fail-open depending on `@upstash/ratelimit` fallback behavior. Comment added to issue with the full env-var listing. Issue stays open until creds are added.
+- **#85 (branch protection required-check name swap).** Tagged @Nikhilsharma-lab with the GitHub UI path: Settings → Branches → main → Edit branch protection rule → swap required check `Unit & Integration Tests` → `Unit Tests` (renamed in PR #84), optionally add the 3 new gates `Coverage Report`, `Drizzle Migration Check`, `npm Audit`. ~30 seconds, requires admin access.
+
+### Cleanup
+- **3 stale remote branches deleted.** `claude/general-session-jT4nk` (squash-merged via PR #81), `fix/dashboard-shell-and-db-inventory` (squash-merged via PR #51 + post-merge fixup commit `f3d546b` whose content squashed into main as `98b246f`), and `fix/ci-pgcrypto-extension` (PR #62 closed-not-merged April 23; underlying issue #61 closed April 24; current pg-tap CI works via different fix path in PR #63 + PR #73). Squash-merge investigation: `git branch --contains <tip>` returned empty for both merged branches because squash creates new commit SHAs; verified content-in-main via `git diff origin/main <tip>` returning empty.
+- **Local hygiene.** Deleted stale `.claude/worktree-cleanup.md` (referenced an already-cleaned worktree from April 24); added `.claude/scheduled_tasks.lock` to `.gitignore` (Claude Code runtime artifact). Committed as `de6e1ae` (chore: ignore .claude/scheduled_tasks.lock runtime artifact). Push to main blocked by branch protection (3 required status checks); commit sits local on main, will ride along with the next branch cut from main.
+
+### Blocked on admin access (handed to @Nikhilsharma-lab)
+- **#68 (stale repo About — homepage URL + missing description).** Cannot be edited from collaborator account (`gh repo edit` returns HTTP 404, confirmed via `gh api repos/Nikhilsharma-lab/Lane --jq .permissions` showing `admin:false`). Settings → set homepage to `https://app.uselane.app`, add description.
+- **PR #84 / #85 merge.** Branch protection update + merge requires admin.
+
+### Notes
+- Open issue count: 11 → 10 across the day (closed #35, #59; filed #83, #90; net +0 since #83 was filed earlier and #90 was filed during PR #89 investigation).
+- Today's `coverage/` directory left local from the `npm run test:coverage` run on codex branch — already gitignored on PR #84, will resolve when that PR merges.
+- `_admin-actions-pending.md` scratch file generated locally (gitignored via new `_admin-actions*.md` pattern in `.gitignore`) with click-by-click steps for: PR #84 merge + #85 branch protection, PR #89 hold + #90 bypass setup, #78 production reconciliation strategy, #47 Upstash env vars, #68 repo metadata. Delete after completing.
+
+---
+
 ## 2026-04-29 — Phase C COMPLETE (C2 invites + C3 ownership + C4 members) + P0 #71 RLS attempt-and-revert + #78 prod schema drift surfaced + CI pg-tap unblock
 
 ### Reverted
