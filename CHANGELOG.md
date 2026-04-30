@@ -48,7 +48,7 @@ All notable changes are documented here. Update this file with every PR before m
 - **PR #84 / #85 merge.** Branch protection update + merge requires admin.
 
 ### Notes
-- Open issue count across the full day: 11 → 7 (closed #35, #59, #68, #85; filed #83, #90; PR #84 merged).
+- Open issue count across the full day: 13 → 11 (closed #35, #59, #68, #85; filed #83, #90; PR #84 merged). Remaining 11 open: #90 (filed today), #87 (CI integration test strategy), #86 (Vercel preview smoke parent — stays open until #90 + PR #89 land), #83 (Dependabot tracker), #78/#71/#64 (P0 production-deferred per launch-prep prioritization), #47 (Upstash env vars BLOCKS DEPLOY), #42/#41 (depend on #71/#64), #39 (security audit follow-up tracker).
 - Today's `coverage/` directory should now be gone post-PR #84 merge (gitignore landed with the PR).
 - `_admin-actions-pending.md` scratch file from earlier today is now stale — Steps 1, 6 (PR #84+#85, #68) executed in this session. Steps 2-3 (PR #89+#90 Vercel bypass), 4 (#78 prod reconciliation), 5 (#47 Upstash) remain pending; user can keep the file or delete + regenerate from this CHANGELOG entry.
 - Pre-Phase-D readiness: Lane Dev verified healthy, branch protection swap done, repo metadata current. Phase D / Week 7.5c (UI work) is unblocked.
