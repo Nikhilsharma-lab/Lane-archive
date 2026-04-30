@@ -8,10 +8,17 @@ import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { NativeSelect } from "@/components/ui/native-select";
 
+// Role values match createInvite's validRoles in app/actions/invites.ts
+// (functional roles per profiles.role enum). Designer first — most
+// common invite for a design ops product. The functional/structural
+// role cleanup arc (parking-lot) will eventually narrow this list when
+// 'lead' and 'admin' migrate fully into workspace_members.role.
 const ROLES = [
-  { value: "member", label: "Member" },
+  { value: "designer", label: "Designer" },
+  { value: "pm", label: "PM" },
+  { value: "developer", label: "Developer" },
+  { value: "lead", label: "Lead" },
   { value: "admin", label: "Admin" },
-  { value: "guest", label: "Guest" },
 ];
 
 export function InviteForm() {
@@ -63,7 +70,7 @@ export function InviteForm() {
           <NativeSelect
             id="invite-role"
             name="role"
-            defaultValue="member"
+            defaultValue="designer"
           >
             {ROLES.map((r) => (
               <option key={r.value} value={r.value}>{r.label}</option>

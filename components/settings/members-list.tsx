@@ -1,38 +1,42 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { updateMemberRole, removeMember } from "@/app/actions/settings";
+import { removeMember } from "@/app/actions/members";
 import { InviteForm } from "@/components/team/invite-form";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { NativeSelect } from "@/components/ui/native-select";
 
-const ROLE_LABELS: Record<string, string> = { owner: "Owner", admin: "Admin", member: "Member", guest: "Guest", pm: "Member", designer: "Member", developer: "Member", lead: "Admin" };
-const ROLES = ["member", "admin", "guest"];
-
-interface Member { id: string; fullName: string; email: string; role: string; }
-interface Props { members: Member[]; currentUserId: string; isAdmin: boolean; }
+interface Member {
+  id: string;
+  fullName: string;
+  email: string;
+  avatarUrl: string | null;
+  structuralRole: "owner" | "admin" | "member" | "guest";
+}
+interface Props {
+  members: Member[];
+  currentUserId: string;
+  isAdmin: boolean;
+}
 
 export function MembersList({ members, currentUserId, isAdmin }: Props) {
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
 
-  function handleRoleChange(profileId: string, role: string) {
+  function handleRemove(targetUserId: string) {
     startTransition(async () => {
-      const result = await updateMemberRole(profileId, role);
-      if (result?.error) setError(result.error);
-    });
-  }
-
-  function handleRemove(profileId: string) {
-    startTransition(async () => {
-      const result = await removeMember(profileId);
-      if (result?.error) setError(result.error);
-      else setConfirmRemoveId(null);
+      const fd = new FormData();
+      fd.append("targetUserId", targetUserId);
+      const result = await removeMember(fd);
+      if (result && "error" in result) {
+        setError(result.error);
+        return;
+      }
+      setConfirmRemoveId(null);
     });
   }
 
@@ -61,7 +65,11 @@ export function MembersList({ members, currentUserId, isAdmin }: Props) {
           )}
           <div className="space-y-2">
             {members.map((m) => (
-              <div key={m.id} className="flex items-center justify-between border border-border rounded-lg px-4 py-3">
+              <div
+                key={m.id}
+                data-member-id={m.id}
+                className="flex items-center justify-between border border-border rounded-lg px-4 py-3"
+              >
                 <div className="flex items-center gap-3">
                   <Avatar size="sm">
                     <AvatarFallback>{m.fullName.charAt(0).toUpperCase()}</AvatarFallback>
@@ -75,17 +83,9 @@ export function MembersList({ members, currentUserId, isAdmin }: Props) {
                   </div>
                 </div>
                 <div className="flex items-center gap-3">
-                  {isAdmin && m.id !== currentUserId ? (
-                    <NativeSelect
-                      value={m.role}
-                      onChange={(e) => handleRoleChange(m.id, e.target.value)}
-                      disabled={isPending}
-                    >
-                      {ROLES.map((r) => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
-                    </NativeSelect>
-                  ) : (
-                    <Badge variant="secondary">{ROLE_LABELS[m.role] ?? m.role}</Badge>
-                  )}
+                  <Badge variant={m.structuralRole === "owner" ? "default" : "secondary"}>
+                    {m.structuralRole.charAt(0).toUpperCase() + m.structuralRole.slice(1)}
+                  </Badge>
                   {isAdmin && m.id !== currentUserId && (
                     confirmRemoveId === m.id ? (
                       <div className="flex items-center gap-1.5">

@@ -1,8 +1,8 @@
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { db } from "@/db";
-import { profiles, invites } from "@/db/schema";
-import { eq } from "drizzle-orm";
+import { profiles, invites, workspaceMembers } from "@/db/schema";
+import { eq, and, isNull, gt, sql } from "drizzle-orm";
 import { MembersList } from "@/components/settings/members-list";
 import { PendingInvites } from "@/components/settings/pending-invites";
 import { Separator } from "@/components/ui/separator";
@@ -14,8 +14,43 @@ export default async function MembersPage() {
   const [profile] = await db.select().from(profiles).where(eq(profiles.id, user.id));
   if (!profile) redirect("/login");
 
-  const members = await db.select().from(profiles).where(eq(profiles.orgId, profile.orgId));
-  const allInvites = await db.select().from(invites).where(eq(invites.orgId, profile.orgId));
+  // Members query: join profiles ↔ workspace_members to expose the
+  // structural role (workspace_members.role) — the permission-relevant
+  // value — instead of the functional role (profiles.role). innerJoin
+  // excludes left users (their workspace_members row is deleted by C4
+  // leaveWorkspace/removeMember). isNull(profiles.leftAt) is defensive:
+  // Lane's membership invariants are application-enforced (spec §4.4),
+  // so a partial-state row (leftAt set but workspace_members row
+  // un-deleted) shouldn't surface as a phantom member here.
+  const members = await db
+    .select({
+      id: profiles.id,
+      fullName: profiles.fullName,
+      email: profiles.email,
+      avatarUrl: profiles.avatarUrl,
+      structuralRole: workspaceMembers.role,
+    })
+    .from(profiles)
+    .innerJoin(
+      workspaceMembers,
+      and(
+        eq(workspaceMembers.userId, profiles.id),
+        eq(workspaceMembers.workspaceId, profile.orgId),
+      ),
+    )
+    .where(and(eq(profiles.orgId, profile.orgId), isNull(profiles.leftAt)));
+
+  // Pending invites: only un-accepted, un-expired invites per spec §6.5.
+  const pendingInvites = await db
+    .select()
+    .from(invites)
+    .where(
+      and(
+        eq(invites.orgId, profile.orgId),
+        isNull(invites.acceptedAt),
+        gt(invites.expiresAt, sql`now()`),
+      ),
+    );
 
   return (
     <div className="max-w-2xl space-y-8">
@@ -24,13 +59,13 @@ export default async function MembersPage() {
         <p className="text-sm text-muted-foreground">Manage your team members and pending invites.</p>
       </div>
       <MembersList
-        members={members.map((m) => ({ id: m.id, fullName: m.fullName, email: m.email, role: m.role }))}
+        members={members}
         currentUserId={user.id}
         isAdmin={profile.role === "admin"}
       />
       <Separator />
       <PendingInvites
-        invites={allInvites.map((i) => ({ id: i.id, email: i.email, role: i.role, expiresAt: i.expiresAt, acceptedAt: i.acceptedAt }))}
+        invites={pendingInvites.map((i) => ({ id: i.id, email: i.email, role: i.role, expiresAt: i.expiresAt }))}
         isAdmin={profile.role === "admin"}
       />
     </div>
