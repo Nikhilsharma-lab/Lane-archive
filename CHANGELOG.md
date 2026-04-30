@@ -7,9 +7,14 @@ All notable changes are documented here. Update this file with every PR before m
 
 ---
 
-## 2026-04-30 — Infra hygiene: stale branch cleanup + open-issue triage + PR #84 verification
+## 2026-04-30 — Infra hygiene + Phase D unblock (PR #84 merged, #85/#68 closed) + Lane Dev verification + production deferral
+
+### Merged
+- **PR #84 (ci: harden quality gates) — squash-merged as `35f672b`.** Branch protection chicken-and-egg resolved: swapped required status check `Unit & Integration Tests` → `Unit Tests` via `gh api PATCH /branches/main/protection/required_status_checks` BEFORE merge, since PR #84 was the source of the rename and a direct merge would have violated the existing required-check name. Squash strategy used (Lane convention per `required_linear_history: true`). 6 files changed: `.github/workflows/ci.yml`, `.github/workflows/security.yml`, `.gitignore`, `package-lock.json`, `package.json`, `vitest.config.ts`. Adds coverage reporting (V8 provider, 65%/65%/40%/65% thresholds), Drizzle migration check, npm audit. Pre-merge `gh pr update-branch 84` triggered a fresh CI run on `679cc4a`; required gates green before merge. The new `Unit Tests` check is now the canonical job name; old `Unit & Integration Tests` removed from required list.
 
 ### Closed
+- **#85 (branch protection required-check name swap).** Closed via `gh issue close` after `gh api PATCH` updated `required_status_checks.contexts` to `["Lint & Typecheck", "Next Build", "Unit Tests"]`. Optional checks (`Coverage Report`, `Drizzle Migration Check`, `npm Audit`) left advisory rather than required; can be promoted later if signal proves reliable.
+- **#68 (stale repo About).** Repo metadata updated via `gh api PATCH /repos/Nikhilsharma-lab/Lane`: homepage `https://app.uselane.app`, description "AI-native Design Operations platform. Helping design teams ship better work, faster." Verified via GET. (Earlier today's entry below noted this was blocked on admin access from a non-admin collaborator account — the current session is authenticated as `Nikhilsharma-lab` with `admin:true`.)
 - **#35 (CRON_SECRET in Vercel Production).** Verified via `vercel env ls production`: `CRON_SECRET` is present in Production scope (created 22d ago). Closed with verification note.
 - **#59 (separate dev from prod Supabase).** Already shipped April 19 per CHANGELOG ("Pre-customer security sweep — Dependabot cleared, pool fix, API key fix, dev/staging Supabase split"). Closed as already-done with reference to CLAUDE.md Part 19 "Production deployment targets".
 
@@ -20,7 +25,16 @@ All notable changes are documented here. Update this file with every PR before m
 ### Investigated
 - **PR #89 (ci: Vercel preview smoke check, closes #86) — root cause.** Failing `Vercel Preview Smoke` check traced to Vercel Deployment Protection blocking the CI runner. Direct curl of preview URL `https://lane-jmcrsacvy-hinikhilsharma-1847s-projects.vercel.app/login` returns HTTP 401 with `<title>Authentication Required</title>` — the runner never reaches Lane's app code. Local source `app/(auth)/login/page.tsx:41` does contain the asserted text `<CardDescription>Sign in to your workspace</CardDescription>`; assertion is correct, the page just isn't reachable from the runner. NOT related to #78 / `profiles.left_at` cascade as initially hypothesized. PR #89 commented with full investigation; #90 filed for the bypass-secret implementation; PR #89 held until #90 lands. Recommendation: do NOT merge PR #89 until #90 is closed (would land a permanently-failing CI check, training contributors to ignore CI signals — anti-pattern that PR #73's "Pre-push CI status check" rule was codified to prevent).
 
-### Verified
+### Verified — Lane Dev healthy (Phase D readiness check)
+- **DATABASE_URL points to Lane Dev** (project ref `clbtrqaazyurnnupiasc`), not Lane App (`dsivjzwalqqpojopcmyb`). Verified via count-only grep on `.env.local` to avoid printing secrets per CLAUDE.md Part 19 secret-handling rules: 3 Lane Dev ref matches, 0 Lane App ref matches.
+- **All 16 migrations applied to Lane Dev.** Composed `scripts/_check-migrations-applied.mjs` (throwaway diagnostic per Lane `_`-prefix convention) which connects via `DIRECT_DATABASE_URL` → reads `drizzle.__drizzle_migrations` → compares count to `db/migrations/meta/_journal.json` entries. Result: `PASS: counts match (16/16)`.
+- **Endpoint smoke test green.** Started `npm run dev` against Lane Dev; curled 5 endpoints with `--max-time 10`: `/` → 200, `/login` → 200, `/signup` → 200, `/api/nav` → 401 (correct: auth required, not 500), `/dashboard` → 200. **No 500s.** Production's `/dashboard` 500 (#78) is migration-drift-only; Lane Dev has the column and queries succeed.
+- **Test umbrella green.** `npm run test:all` → 14 unit files + 2 integration files + 5 SQL files passing; **251/251 total** (183 unit + 8 integration + 60 pg-tap). Unchanged from C4 close baseline. Phase D builds on this foundation.
+
+### Deferred — Production reconciliation
+- **#78 / #64 / #71 deferred to launch-prep phase.** Lane App production breakage (`profiles.left_at` missing → `/dashboard` 500, empty `drizzle.__drizzle_migrations` while schema has 39 tables, RLS decorative) deferred until Supabase Pro upgrade enables proper backup/restore tooling. The technical fix sequence (snapshot → reconcile `__drizzle_migrations` for 0000-0010 → `drizzle-kit migrate` for 0011-0015 → smoke test) remains canonical per #78 — gating constraint is snapshot capability, not technical complexity. Phase D iterates against Lane Dev exclusively; production parity is not required for UI work. Re-prioritize when Lane reaches pre-launch milestone (Pro tier active + launch imminent). Documented as new ROADMAP parking-lot entry.
+
+### Verified — Earlier today (pre-admin batch)
 - **PR #84 (ci: harden quality gates) — coverage thresholds.** Local run via `npm run test:coverage` on the codex branch: 14 test files passed, 183 tests passed, 6.03s. All 4 thresholds met — Statements 68.24% (req 65%, +3.24), Branches 70.08% (req 65%, +5.08), Functions 43.2% (req 40%, +3.2), Lines 68.44% (req 65%, +3.44). Functions margin (+3.2) is tight; new uncovered functions in upcoming PRs could dip below the floor. Verification posted to PR #84 as a reviewer-facing comment so admin merge can proceed once branch protection updates per #85.
 - **#47 (Upstash Redis env vars in Vercel Production) — verification finding.** Ran `vercel env ls production` (names-only, no plaintext secrets per CLAUDE.md Part 19 secret-handling rules): **`UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` are NOT set in Production**. Implication: rate limiting on all 11 AI routes (Item 13, shipped April 18) is not configured in production — calls will either no-op or fail-open depending on `@upstash/ratelimit` fallback behavior. Comment added to issue with the full env-var listing. Issue stays open until creds are added.
 - **#85 (branch protection required-check name swap).** Tagged @Nikhilsharma-lab with the GitHub UI path: Settings → Branches → main → Edit branch protection rule → swap required check `Unit & Integration Tests` → `Unit Tests` (renamed in PR #84), optionally add the 3 new gates `Coverage Report`, `Drizzle Migration Check`, `npm Audit`. ~30 seconds, requires admin access.
@@ -34,9 +48,11 @@ All notable changes are documented here. Update this file with every PR before m
 - **PR #84 / #85 merge.** Branch protection update + merge requires admin.
 
 ### Notes
-- Open issue count: 11 → 10 across the day (closed #35, #59; filed #83, #90; net +0 since #83 was filed earlier and #90 was filed during PR #89 investigation).
-- Today's `coverage/` directory left local from the `npm run test:coverage` run on codex branch — already gitignored on PR #84, will resolve when that PR merges.
-- `_admin-actions-pending.md` scratch file generated locally (gitignored via new `_admin-actions*.md` pattern in `.gitignore`) with click-by-click steps for: PR #84 merge + #85 branch protection, PR #89 hold + #90 bypass setup, #78 production reconciliation strategy, #47 Upstash env vars, #68 repo metadata. Delete after completing.
+- Open issue count across the full day: 13 → 11 (closed #35, #59, #68, #85; filed #83, #90; PR #84 merged). Remaining 11 open: #90 (filed today), #87 (CI integration test strategy), #86 (Vercel preview smoke parent — stays open until #90 + PR #89 land), #83 (Dependabot tracker), #78/#71/#64 (P0 production-deferred per launch-prep prioritization), #47 (Upstash env vars BLOCKS DEPLOY), #42/#41 (depend on #71/#64), #39 (security audit follow-up tracker).
+- Today's `coverage/` directory should now be gone post-PR #84 merge (gitignore landed with the PR).
+- `_admin-actions-pending.md` scratch file from earlier today is now stale — Steps 1, 6 (PR #84+#85, #68) executed in this session. Steps 2-3 (PR #89+#90 Vercel bypass), 4 (#78 prod reconciliation), 5 (#47 Upstash) remain pending; user can keep the file or delete + regenerate from this CHANGELOG entry.
+- Pre-Phase-D readiness: Lane Dev verified healthy, branch protection swap done, repo metadata current. Phase D / Week 7.5c (UI work) is unblocked.
+- `scripts/_check-migrations-applied.mjs` left in repo as a convenience diagnostic (committed in this session's docs commit). Throwaway-style per `_`-prefix convention; can be deleted later or preserved as reference for future migration audits.
 
 ---
 
