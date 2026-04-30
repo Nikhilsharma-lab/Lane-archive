@@ -387,8 +387,8 @@ describe("removeMember() — branch coverage", () => {
         removedByName: expect.any(String),
       })
     );
-    expect(mockRevalidatePath).toHaveBeenCalledWith("/dashboard/settings/members");
-    expect(mockRevalidatePath).toHaveBeenCalledWith("/dashboard/settings");
+    expect(mockRevalidatePath).toHaveBeenCalledWith("/settings/members");
+    expect(mockRevalidatePath).toHaveBeenCalledWith("/settings");
     expect(console.error).not.toHaveBeenCalled();
   });
 });

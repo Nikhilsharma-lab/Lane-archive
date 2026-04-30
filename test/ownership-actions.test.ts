@@ -252,7 +252,7 @@ describe("transferOwnership() — branch coverage", () => {
       })
     );
     expect(mockRevalidatePath).toHaveBeenCalledWith("/dashboard");
-    expect(mockRevalidatePath).toHaveBeenCalledWith("/dashboard/settings");
+    expect(mockRevalidatePath).toHaveBeenCalledWith("/settings");
     expect(mockRedirect).toHaveBeenCalledWith("/dashboard");
   });
 });

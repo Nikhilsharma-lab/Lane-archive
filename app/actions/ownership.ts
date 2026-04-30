@@ -156,7 +156,7 @@ export async function transferOwnership(formData: FormData) {
   // committed transaction.
   if ("success" in result && result.success) {
     revalidatePath("/dashboard");
-    revalidatePath("/dashboard/settings");
+    revalidatePath("/settings");
     redirect("/dashboard");
   }
 

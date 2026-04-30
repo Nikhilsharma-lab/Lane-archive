@@ -110,6 +110,13 @@ export async function createInvite(formData: FormData) {
       }),
     });
 
+    // Revalidate the settings/members surface so the new pending invite
+    // appears in the list. Route group `(settings)` is URL-invisible —
+    // actual route is /settings/members, NOT /dashboard/settings/members.
+    // See WORKING-RULES "Route-group revalidatePath verification".
+    revalidatePath("/settings/members");
+    revalidatePath("/settings");
+
     return { success: true, token };
   });
 

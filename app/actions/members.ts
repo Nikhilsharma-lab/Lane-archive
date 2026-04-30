@@ -308,8 +308,8 @@ export async function removeMember(formData: FormData) {
     // R4 lock: revalidate the members list + dashboard settings,
     // return {success: true} for inline UI confirmation. Admin
     // stays on /settings/members.
-    revalidatePath("/dashboard/settings/members");
-    revalidatePath("/dashboard/settings");
+    revalidatePath("/settings/members");
+    revalidatePath("/settings");
     return { success: true };
   }
 
