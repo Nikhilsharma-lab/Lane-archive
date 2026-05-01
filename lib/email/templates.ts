@@ -318,6 +318,44 @@ export function ownershipTransferredEmail({
   `);
 }
 
+// Spec drift from §9.7: spec emails new owner only. We email both new owner
+// (existing ownershipTransferredEmail above) and old owner (this template)
+// for audit/forensics trail. Locked at D2 PART 1a Q3.
+//
+// CTA-less precedent: matches memberRemovedEmail below — confirmation, not
+// action prompt. The old owner doesn't need to navigate anywhere.
+export function ownershipTransferConfirmationEmail({
+  recipientName,
+  workspaceName,
+  newOwnerName,
+  demotedTo,
+}: {
+  recipientName: string;
+  workspaceName: string;
+  newOwnerName: string;
+  demotedTo: string;
+}): string {
+  const newRoleCopy =
+    demotedTo === "admin" ? "an admin"
+    : demotedTo === "member" ? "a member"
+    : "a guest";
+
+  return layout(`
+    <p style="margin:0 0 20px 0;font-size:20px;font-weight:600;color:#ffffff;">Ownership transferred</p>
+    <p style="margin:0 0 20px 0;font-size:14px;color:#a1a1aa;line-height:1.6;">
+      Hi <strong style="color:#e4e4e7;">${recipientName}</strong> — you've transferred ownership of
+      <strong style="color:#e4e4e7;">${workspaceName}</strong> to <strong style="color:#e4e4e7;">${newOwnerName}</strong>.
+      You're now ${newRoleCopy} of the workspace.
+    </p>
+    <p style="margin:0 0 20px 0;font-size:14px;color:#a1a1aa;line-height:1.6;">
+      <strong style="color:#e4e4e7;">${newOwnerName}</strong> now has full control including billing, settings, and member management.
+    </p>
+    <div style="background:#1c1c1f;border:1px solid #27272a;border-radius:8px;padding:12px 16px;margin-top:8px;">
+      <p style="margin:0;font-size:12px;color:#71717a;">If this transfer wasn't initiated by you, contact support immediately.</p>
+    </div>
+  `);
+}
+
 export function memberRemovedEmail({
   recipientName,
   workspaceName,

@@ -2,10 +2,13 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { workspaceMembers, organizations, profiles } from "@/db/schema";
+import { workspaceMembers, organizations, profiles, auditLog } from "@/db/schema";
 import { eq, count, sql } from "drizzle-orm";
 import { sendEmail } from "@/lib/email";
-import { ownershipTransferredEmail } from "@/lib/email/templates";
+import {
+  ownershipTransferredEmail,
+  ownershipTransferConfirmationEmail,
+} from "@/lib/email/templates";
 import { withAuthContext } from "@/lib/auth-context";
 
 // Spec §9 — workspace ownership transfer flow.
@@ -142,6 +145,32 @@ export async function transferOwnership(formData: FormData) {
         templateName: "ownership_transferred",
       });
     }
+
+    // Old-owner confirmation email. Spec drift from §9.7 — spec emails new
+    // owner only; we email both for audit/forensics trail. Locked at D2 PART 1a Q3.
+    if (profile.email && workspace) {
+      sendEmail({
+        to: profile.email,
+        subject: `You transferred ownership of ${workspace.name}`,
+        html: ownershipTransferConfirmationEmail({
+          recipientName: profile.fullName ?? "there",
+          workspaceName: workspace.name,
+          newOwnerName: newOwnerProfile?.fullName ?? "the new owner",
+          demotedTo: demoteTo,
+        }),
+        templateName: "ownership_transfer_confirmation",
+      });
+    }
+
+    // Audit event for the notification attempt (per spec §9.6). Represents
+    // intent, not delivery — Lane's sendEmail is fire-and-forget by design.
+    // Locked at Q-C3-2.
+    await db.insert(auditLog).values({
+      workspaceId: profile.orgId,
+      actorUserId: profile.id,
+      eventType: "ownership.transfer.notification.sent",
+      eventData: { recipients: ["new_owner", "old_owner"] },
+    });
 
     return { success: true as const };
   });

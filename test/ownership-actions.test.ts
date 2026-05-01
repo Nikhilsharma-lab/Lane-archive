@@ -36,16 +36,22 @@ const {
   mockWithAuthContext,
   mockSendEmail,
   mockOwnershipTransferredEmail,
+  mockOwnershipTransferConfirmationEmail,
   mockRedirect,
   mockRevalidatePath,
   mockWhere,
   mockExecute,
   mockSelect,
   mockFrom,
+  mockInsert,
+  mockValues,
 } = vi.hoisted(() => {
   // Stable terminals — assertions hit these, mockResolvedValueOnce queues returns
   const mockWhere = vi.fn();
   const mockExecute = vi.fn();
+  // db.insert(auditLog).values({...}) — chain wrapper + stable terminal
+  const mockInsert = vi.fn();
+  const mockValues = vi.fn();
   // Chain wrappers point at stable terminals
   const mockFrom = vi.fn();
   const mockSelect = vi.fn();
@@ -53,12 +59,15 @@ const {
     mockWithAuthContext: vi.fn(),
     mockSendEmail: vi.fn(),
     mockOwnershipTransferredEmail: vi.fn(),
+    mockOwnershipTransferConfirmationEmail: vi.fn(),
     mockRedirect: vi.fn(),
     mockRevalidatePath: vi.fn(),
     mockWhere,
     mockExecute,
     mockSelect,
     mockFrom,
+    mockInsert,
+    mockValues,
   };
 });
 
@@ -73,6 +82,7 @@ vi.mock("@/lib/email", () => ({
 
 vi.mock("@/lib/email/templates", () => ({
   ownershipTransferredEmail: mockOwnershipTransferredEmail,
+  ownershipTransferConfirmationEmail: mockOwnershipTransferConfirmationEmail,
 }));
 
 vi.mock("next/navigation", () => ({
@@ -97,6 +107,7 @@ vi.mock("@/db/schema", () => ({
   workspaceMembers: { workspaceId: "workspace_members.workspace_id_col" },
   organizations: { id: "organizations.id_col" },
   profiles: { id: "profiles.id_col" },
+  auditLog: { id: "audit_log.id_col" },
 }));
 
 import { transferOwnership } from "@/app/actions/ownership";
@@ -107,15 +118,19 @@ function makeFormData(fields: Record<string, string>): FormData {
   return fd;
 }
 
-// Minimal profile subset (Q5 lock — type cast since we don't stub all fields)
+// Minimal profile subset (Q5 lock — type cast since we don't stub all fields).
+// email field added at C3 to support the second sendEmail call (old-owner
+// confirmation) — without it, the new code path's `if (profile.email && ...)`
+// guard short-circuits and the test silently doesn't exercise the new branch.
 const mockProfile = {
   id: "current-owner-uuid",
   orgId: "workspace-uuid",
   fullName: "Current Owner",
+  email: "current-owner@test.lane",
   role: "admin",
 } as Profile;
 
-const mockDb = { select: mockSelect, execute: mockExecute };
+const mockDb = { select: mockSelect, execute: mockExecute, insert: mockInsert };
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -123,12 +138,18 @@ beforeEach(() => {
   // Order matters: select() returns {from}; from() returns {where}.
   mockSelect.mockReturnValue({ from: mockFrom });
   mockFrom.mockReturnValue({ where: mockWhere });
+  // Insert chain: db.insert(auditLog).values({...}) — mockInsert returns
+  // {values: mockValues}; mockValues resolves to a stub (Drizzle's actual
+  // return shape isn't asserted, only the call args).
+  mockInsert.mockReturnValue({ values: mockValues });
+  mockValues.mockResolvedValue(undefined);
   // Default withAuthContext → invokes inner fn with our fixtures
   mockWithAuthContext.mockImplementation(async (fn: any) =>
     fn({ profile: mockProfile, db: mockDb, user: { id: mockProfile.id } })
   );
   // Default email template returns stub HTML (action passes the result to sendEmail)
   mockOwnershipTransferredEmail.mockReturnValue("<html>ownership</html>");
+  mockOwnershipTransferConfirmationEmail.mockReturnValue("<html>confirmation</html>");
   // Silence console.error; tests assert call presence/absence as needed
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
@@ -236,6 +257,7 @@ describe("transferOwnership() — branch coverage", () => {
 
     await transferOwnership(makeFormData({ newOwnerUserId: "new-owner-uuid" }));
 
+    // Existing: new-owner email assertions
     expect(mockSendEmail).toHaveBeenCalledWith(
       expect.objectContaining({
         to: "newowner@x.com",
@@ -251,6 +273,33 @@ describe("transferOwnership() — branch coverage", () => {
         demotedTo: "admin",
       })
     );
+
+    // C3 new: old-owner confirmation email — second sendEmail call
+    expect(mockSendEmail).toHaveBeenCalledTimes(2);
+    expect(mockSendEmail).toHaveBeenNthCalledWith(2, {
+      to: "current-owner@test.lane",
+      subject: "You transferred ownership of Acme",
+      html: "<html>confirmation</html>",
+      templateName: "ownership_transfer_confirmation",
+    });
+
+    // C3 new: ownershipTransferConfirmationEmail template called with verbatim args
+    expect(mockOwnershipTransferConfirmationEmail).toHaveBeenCalledTimes(1);
+    expect(mockOwnershipTransferConfirmationEmail).toHaveBeenCalledWith({
+      recipientName: "Current Owner",
+      workspaceName: "Acme",
+      newOwnerName: "New Owner",
+      demotedTo: "admin",
+    });
+
+    // C3 new: audit event for the notification (spec §9.6, Q-C3-2 lock)
+    expect(mockValues).toHaveBeenCalledWith({
+      workspaceId: "workspace-uuid",
+      actorUserId: "current-owner-uuid",
+      eventType: "ownership.transfer.notification.sent",
+      eventData: { recipients: ["new_owner", "old_owner"] },
+    });
+
     expect(mockRevalidatePath).toHaveBeenCalledWith("/dashboard");
     expect(mockRevalidatePath).toHaveBeenCalledWith("/settings");
     expect(mockRedirect).toHaveBeenCalledWith("/dashboard");
