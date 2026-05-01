@@ -364,6 +364,89 @@ hard gate before the throw shipped. Pre-existing precedents in Lane:
 `e2e/global-setup.ts` early-returns on missing SUPABASE env (good).
 This rule generalizes those patterns into a discipline.
 
+**Owner-only UI gates on `workspace_members.role`, not `profiles.role`.**
+Functional role (`profiles.role`: pm/designer/developer/lead/admin) is
+metadata about job function. Structural role (`workspace_members.role`:
+owner/admin/member/guest) is the source of truth for workspace
+permissions. Reading `profile.role` for permission gates is an
+enum-overlap bug that breaks the moment a workspace owner has a
+non-admin functional role — and in practice every owner whose job
+is "designer" or "PM" has exactly that mismatch.
+
+Required pattern: any UI that gates on "admin" or "owner" — sidebar
+visibility, page-level redirects, form mode (read-only vs editable),
+child component capability props — must call `getStructuralRole(userId, orgId)`
+from `@/lib/structural-role` and use `isStructuralAdmin` or
+`isStructuralOwner`. Do not inline `profile.role === "admin"` for
+permission gates.
+
+Codified after D2 PART 0 recon found 5 settings pages all using
+`profile.role === "admin"` as the admin gate. Workspace owners with
+`profiles.role = "designer"` or `"pm"` were locked out of admin
+features on workspaces they own. Audit against live Lane Dev data
+showed 50% hit rate at 4-user scale (2 of 4 active users locked out)
+and 60% hit rate at 5-user scale after a fresh signup added a fifth
+affected case — the bug had real production impact at the smallest
+practical data scale. Sibling to C4's "Enum-overlap verification"
+sub-bullet — both treat the dual-`role` enum overlap as a recurring
+hazard, this one specifically for the read-side gating direction.
+
+**Test-fixture sign-in-ability awareness.** Test users seeded by
+`supabase/test-seed.sql` are FK-satisfaction stubs (id + email only),
+not real GoTrue users. They cannot be signed in via `/login` because
+GoTrue's admin API rejects them on missing invariants
+(`encrypted_password` NULL, `aud` NULL, `instance_id` NULL, no
+`auth.identities` row). Manual smoke instructions that ask the user
+to sign in as a fixture (e.g., `owner@e2e.lane.test`) will fail.
+
+Required pattern: when designing manual smoke, choose explicitly
+between (a) sign up a fresh real account (Lane Dev's bootstrap RPC
+creates a real GoTrue user end-to-end), (b) use the user's actual dev
+account (whatever they sign in as for development), or (c) defer
+smoke to a session that has fixture promotion infrastructure (the
+D-Playwright arc's Path B-direct-SQL script productionizes this:
+direct UPDATE on `auth.users` + INSERT on `auth.identities` to
+satisfy GoTrue's invariants while preserving fixture UUIDs). Do not
+assume seed fixtures are sign-in-able.
+
+Codified after two consecutive D-arc sessions had Claude.ai composing
+smoke instructions that referenced `owner@e2e.lane.test /
+test-password-1234` and similar. The credentials don't work; the
+smoke can't run as designed; ~10-15 minutes wasted per occurrence
+diagnosing the gap. Recon at the start of D2 Commit 3 surfaced 13
+FKs to `auth.users` (CASCADE rules ruled out DELETE+CREATE),
+`updateUserById` returns "User not found" on FK-stub UUIDs, and the
+`auth.identities` row is missing entirely — direct SQL UPDATE +
+INSERT is the viable path, but it's its own focused infrastructure
+work rather than a smoke-step add-on.
+
+**Manual smoke prerequisite verification.** When recommending manual
+smoke instructions, verify the prerequisite environmental state at
+the moment instructions are issued — don't rely on memory of
+session-earlier verifications. Specifically: (a) sign-in works (or
+the sign-up flow is the smoke entry point), (b) the page route
+resolves (no recent code change broke routing), (c) test users
+exist with usable credentials (per the test-fixture sign-in-ability
+rule above), (d) any external services the smoke exercises are
+reachable (Resend, Supabase, etc.).
+
+Required pattern: before issuing a manual smoke checklist, run a
+30-second pre-flight (verify sign-in via dev server, verify the
+target page returns 200, verify any required test data is present
+in the DB). If any prerequisite fails, recompose the smoke against
+the actual current state. The recon scripts pattern from C1 onwards
+(audit scripts, recon throwaways) is the canonical pre-flight
+mechanism — run it before composing smoke text, not after the user
+has already started executing.
+
+Codified after D2 sessions had three smoke-pass redesigns in a row
+caused by environmental drift Claude.ai didn't re-verify. Memory of
+"this worked an hour ago" is unreliable when sessions span multiple
+hours and the dev environment is mutating concurrently with
+composition. Sibling to "Test-fixture sign-in-ability awareness"
+above — that rule covers a specific known gotcha; this rule covers
+the general re-verify discipline.
+
 ## Pre-push CI status check
 
 Before `git push origin main`, verify the latest CI run on main is

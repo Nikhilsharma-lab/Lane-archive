@@ -7,6 +7,66 @@ All notable changes are documented here. Update this file with every PR before m
 
 ---
 
+## 2026-05-01 — D2 ships (workspace ownership transfer) + 3 new WORKING-RULES sub-bullets
+
+D2 closes with `/settings/workspace` fully wired to ownership transfer per `user-flows-spec.md` §9. Three substantive code commits + this docs sync. 11 files changed across the arc (522 insertions, 13 deletions).
+
+### Shipped — D2 (`/settings/workspace` ownership transfer)
+
+- **Commit 1 — structural-role gating fix (`44d08ce`).** 7 files, +188/-7. New `lib/structural-role.ts` helper with 3 exports (`getStructuralRole`, `isStructuralAdmin`, `isStructuralOwner`) + 5 settings surfaces refactored to consume the helper instead of inlining `profile.role === "admin"`: `app/(settings)/settings/layout.tsx` (sidebar isAdmin gate), `plan/page.tsx` (page-level redirect), `workspace/page.tsx` (form mode), `members/page.tsx` (invite + members-list capability gates), `danger/page.tsx` (Delete-workspace card visibility). Audit script `scripts/audit-structural-role-gating.ts` (re-runnable, kept in tree for production-reconciliation use) verified the fix against live Lane Dev data: **2 of 4 active users gained correctly-warranted admin access, 0 lost** — Test Owner (`profiles.role = 'lead'` + `workspace_members.role = 'owner'`) and Test Admin (`profiles.role = 'pm'` + `workspace_members.role = 'admin'`) were both locked out of admin UI on workspaces they administer pre-Commit-1. The bug had real production impact at the smallest practical data scale (50% hit rate at 4 users; updated to 60% / 3 of 5 after a fresh signup added a fifth case in the same shape — `lead` functional + `owner` structural). Original Q1 lock framed "fix at the source = single file" based on memory of layout.tsx as a context-provider; PART 1a recon revealed Next.js App Router data-flow doesn't work that way (each page does its own fetch). Re-locked Q1-revised as B-actual-full (5 files). Working rule "Owner-only UI gates on `workspace_members.role`, not `profiles.role`" codified at this commit's docs sync.
+
+- **Commit 2 — ownership transfer UI (`f0fb24a`).** 2 files, +215/-3. New `components/settings/ownership-transfer.tsx` (164 lines) implementing single-modal pattern with dropdown + comprehension checkbox + confirm button. Lane Base UI primitives (Dialog, NativeSelect, Checkbox) — no new shadcn install required. Modal convention matches existing `project-list.tsx` pattern (controlled state via `open` + `onOpenChange`, not DialogTrigger child). Edge case (§9.5 case 4): when no other workspace members exist, component renders inline "Invite someone first" message in lieu of the modal trigger — the most semantically interesting branch (verifies data flow + component early-return both correct). Page extension at `workspace/page.tsx` adds `otherMembers` query (innerJoin workspace_members ↔ profiles, filtered by `ne(userId, currentUser) + isNull(leftAt)`) + `currentOwner` query + new "Workspace ownership" Card rendering OwnershipTransfer for owners or read-only owner display for non-owners. Spec drift from §9.4 (two-step modal sequence → single modal) documented inline in component header — same intent (comprehension + intent gates), simpler UX, matches industry-standard pattern (Linear, Notion, Figma). Path A smoke verified against fresh sole-member workspace.
+
+- **Commit 3 — old-owner email + audit event (`33e3c26`).** 3 files, +120/-4. New `ownershipTransferConfirmationEmail` template in `lib/email/templates.ts` (CTA-less, matches `memberRemovedEmail` precedent — confirmation not action prompt). `app/actions/ownership.ts` post-success block extended with second `sendEmail` call (subject "You transferred ownership of {workspace_name}", templateName `ownership_transfer_confirmation`) + `db.insert(auditLog)` for `ownership.transfer.notification.sent` event with `event_data: { recipients: ["new_owner", "old_owner"] }`. `audit_log.event_type` is plain `text` (not enum-constrained) — verified at recon time, no migration needed. Test 7 in `test/ownership-actions.test.ts` extended with 3 new assertion blocks (second sendEmail shape, second template call args, audit event shape); `mockProfile` gained an `email` field (without it, the new email block silently wouldn't execute under test — recon-time catch). Asymmetric template naming preserved per Q4 lock (no rename of existing `ownership_transferred` template). Audit event represents intent, not delivery — Lane's `sendEmail` is fire-and-forget by design (catches errors so email failure can never break the main flow). Locked at Q-C3-2.
+
+- **Commit 4 — docs sync (this commit).** 4 files: `CHANGELOG.md` (this entry), `DOCS BIG/docs/ROADMAP.md` (D2 marked shipped, 9 parking-lot adds, count 103 → 112), `DOCS BIG/docs/WORKING-RULES.md` (3 new sub-bullets), `CLAUDE.md` (Part 16 D2 entry, Current Sprint + Last Updated headers bumped).
+
+### Spec drifts documented
+
+- **§9.4 confirmation UX:** spec calls for two-step modal sequence (checkbox in modal 1 + second confirmation modal). We ship single modal with checkbox + confirm button. Same intent, simpler UX, matches industry-standard pattern (Linear, Notion, Figma). Drift documented inline in `components/settings/ownership-transfer.tsx:21-24` and as parking-lot entry.
+- **§9.7 email surface:** spec emails new owner only. We email both new and old owner for audit/forensics trail. Asymmetric template naming preserved per Q4 lock. Drift documented inline in `app/actions/ownership.ts` and as parking-lot entry.
+
+### Discipline canon ratchet
+
+D2 surfaced three new recon-debt class catches that became working-rule sub-bullets. Pre-edit composition discipline section ratchets **6 → 9 sub-bullets** (top-level rule + 9 sub-bullets + Pre-push CI standalone = 11 codified rules total, up from 8).
+
+- **Owner-only UI gates structurally** — codified after PART 0 recon found 5 settings pages all using `profile.role === "admin"` as the admin gate. Sibling to C4's "Enum-overlap verification" — that rule treats the dual-role enum overlap as a hazard generally; this rule specifically codifies the read-side gating direction.
+- **Test-fixture sign-in-ability awareness** — codified after two D-arc sessions had Claude.ai composing smoke instructions referencing `owner@e2e.lane.test / test-password-1234` credentials that don't actually work. Test users from `supabase/test-seed.sql` are FK-satisfaction stubs (id + email only), not real GoTrue users with passwords; admin API rejects them on missing invariants.
+- **Manual smoke prerequisite verification** — codified after three D2 sessions had smoke-pass redesigns caused by environmental drift Claude.ai didn't re-verify. Memory of "this worked an hour ago" is unreliable when sessions span multiple hours and the dev environment is mutating concurrently with composition.
+
+The fix flipped 2 of 4 (then 3 of 5) active Lane Dev users from incorrectly-locked-out to correctly-admin, demonstrating the bug's real production impact at the scale of even a 4-user dataset. Working-rules canon validated under live data: 50% hit rate at 4-user scale, 60% at 5-user scale. Future-Claude reading the canon cold sees the rule isn't theoretical.
+
+### Smoke pass summary
+
+- **Path A (Commit 2 close):** fresh signup → sole-member workspace → §9.5 case 4 inline message verified ("You need at least one other workspace member... [Invite someone first]"). The most semantically interesting branch — verifies page-level data fetch returns empty `otherMembers`, component's early-return path matches, inline message renders instead of modal trigger. Three things verified in one observation.
+- **Path B (Flow B — actual transfer + email verification) and Flow D (non-owner read-only Card):** deferred to D-Playwright infrastructure arc per Q-C3-1 lock. Integration verification happens when D-Playwright productionizes the fixture promotion script (Path B-direct-SQL — direct UPDATE on `auth.users` + INSERT on `auth.identities` to satisfy GoTrue invariants while preserving fixture UUIDs; recon documented 13 FKs to `auth.users` ruling out DELETE+CREATE).
+
+### Files (D2 arc total)
+
+- `app/(settings)/settings/danger/page.tsx`
+- `app/(settings)/settings/layout.tsx`
+- `app/(settings)/settings/members/page.tsx`
+- `app/(settings)/settings/plan/page.tsx`
+- `app/(settings)/settings/workspace/page.tsx`
+- `app/actions/ownership.ts`
+- `components/settings/ownership-transfer.tsx` (NEW)
+- `lib/email/templates.ts`
+- `lib/structural-role.ts` (NEW)
+- `scripts/audit-structural-role-gating.ts` (NEW)
+- `test/ownership-actions.test.ts`
+
+11 files across 3 substantive commits + 4 docs files in this docs commit. tsc clean, 183/183 unit tests, lint clean (no new warnings; pre-existing `@/db` RLS-gap warnings unchanged from D2 baseline).
+
+### Refs
+
+- Commits: `44d08ce`, `f0fb24a`, `33e3c26`, `[this commit]`
+- Spec: `user-flows-spec.md` §9 (ownership transfer flow)
+- Working rules: `WORKING-RULES.md` Pre-edit composition discipline section, sub-bullets 7-9
+- Roadmap: `DOCS BIG/docs/ROADMAP.md` D2 entry + 9 parking-lot adds
+- Audit script (re-runnable): `scripts/audit-structural-role-gating.ts`
+
+---
+
 ## 2026-05-01 — D1 partial close (Commits 1+2 of 4 shipped; Commit 3 deferred to D-Playwright infrastructure arc) + 3 new WORKING-RULES sub-bullets
 
 ### Shipped — D1 (`/settings/members`)
