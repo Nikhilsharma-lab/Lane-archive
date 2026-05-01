@@ -37,7 +37,7 @@ export function SettingsSidebar({ isAdmin }: Props) {
     {
       label: "My Account",
       items: [
-        { href: "/settings/account", label: "Profile", icon: User },
+        { href: "/settings/profile", label: "Profile", icon: User },
         { href: "/settings/notifications", label: "Notifications", icon: Bell },
       ],
     },

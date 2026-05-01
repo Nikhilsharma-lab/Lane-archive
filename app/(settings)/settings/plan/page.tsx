@@ -13,7 +13,7 @@ export default async function PlanPage() {
   const [profile] = await db.select().from(profiles).where(eq(profiles.id, user.id));
   if (!profile) redirect("/login");
   const structuralRole = await getStructuralRole(user.id, profile.orgId);
-  if (!isStructuralAdmin(structuralRole)) redirect("/settings/account");
+  if (!isStructuralAdmin(structuralRole)) redirect("/settings/profile");
   const [org] = await db.select().from(organizations).where(eq(organizations.id, profile.orgId));
   if (!org) redirect("/login");
 

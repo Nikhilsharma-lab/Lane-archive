@@ -25,7 +25,7 @@ export async function updateProfile(formData: FormData) {
       .set({ fullName, timezone, updatedAt: new Date() })
       .where(eq(profiles.id, user.id));
 
-    revalidatePath("/settings/account");
+    revalidatePath("/settings/profile");
     return { success: true };
   });
 }

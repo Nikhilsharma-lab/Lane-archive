@@ -40,7 +40,7 @@ export function UserMenu({ fullName }: UserMenuProps) {
           </p>
           <Separator />
           <Link
-            href="/settings/account"
+            href="/settings/profile"
             onClick={() => setOpen(false)}
             className="flex items-center px-3 py-2 text-sm text-foreground hover:bg-accent transition-colors"
           >
