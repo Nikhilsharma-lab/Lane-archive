@@ -6,6 +6,7 @@ import { eq, and, isNull, gt, sql } from "drizzle-orm";
 import { MembersList } from "@/components/settings/members-list";
 import { PendingInvites } from "@/components/settings/pending-invites";
 import { Separator } from "@/components/ui/separator";
+import { getStructuralRole, isStructuralAdmin } from "@/lib/structural-role";
 
 export default async function MembersPage() {
   const supabase = await createClient();
@@ -13,6 +14,8 @@ export default async function MembersPage() {
   if (!user) redirect("/login");
   const [profile] = await db.select().from(profiles).where(eq(profiles.id, user.id));
   if (!profile) redirect("/login");
+  const structuralRole = await getStructuralRole(user.id, profile.orgId);
+  const isAdmin = isStructuralAdmin(structuralRole);
 
   // Members query: join profiles ↔ workspace_members to expose the
   // structural role (workspace_members.role) — the permission-relevant
@@ -61,12 +64,12 @@ export default async function MembersPage() {
       <MembersList
         members={members}
         currentUserId={user.id}
-        isAdmin={profile.role === "admin"}
+        isAdmin={isAdmin}
       />
       <Separator />
       <PendingInvites
         invites={pendingInvites.map((i) => ({ id: i.id, email: i.email, role: i.role, expiresAt: i.expiresAt }))}
-        isAdmin={profile.role === "admin"}
+        isAdmin={isAdmin}
       />
     </div>
   );

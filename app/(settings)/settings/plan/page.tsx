@@ -4,6 +4,7 @@ import { db } from "@/db";
 import { profiles, organizations } from "@/db/schema";
 import { eq, sql } from "drizzle-orm";
 import { PlanDisplay } from "@/components/settings/plan-display";
+import { getStructuralRole, isStructuralAdmin } from "@/lib/structural-role";
 
 export default async function PlanPage() {
   const supabase = await createClient();
@@ -11,7 +12,8 @@ export default async function PlanPage() {
   if (!user) redirect("/login");
   const [profile] = await db.select().from(profiles).where(eq(profiles.id, user.id));
   if (!profile) redirect("/login");
-  if (profile.role !== "admin") redirect("/settings/account");
+  const structuralRole = await getStructuralRole(user.id, profile.orgId);
+  if (!isStructuralAdmin(structuralRole)) redirect("/settings/account");
   const [org] = await db.select().from(organizations).where(eq(organizations.id, profile.orgId));
   if (!org) redirect("/login");
 

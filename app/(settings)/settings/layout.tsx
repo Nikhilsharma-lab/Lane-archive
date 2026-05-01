@@ -4,6 +4,7 @@ import { db } from "@/db";
 import { profiles } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { SettingsSidebar } from "@/components/settings/settings-sidebar";
+import { getStructuralRole, isStructuralAdmin } from "@/lib/structural-role";
 
 export default async function SettingsLayout({
   children,
@@ -22,11 +23,14 @@ export default async function SettingsLayout({
     .where(eq(profiles.id, user.id));
   if (!profile) redirect("/login");
 
+  const structuralRole = await getStructuralRole(user.id, profile.orgId);
+  const isAdmin = isStructuralAdmin(structuralRole);
+
   return (
     <div className="min-h-screen bg-background text-foreground">
       <div className="flex min-h-screen">
         <div className="shrink-0 border-r border-border p-6 pt-8">
-          <SettingsSidebar isAdmin={profile.role === "admin"} />
+          <SettingsSidebar isAdmin={isAdmin} />
         </div>
         <main className="flex-1 min-w-0 overflow-y-auto flex justify-center">
           <div className="w-full max-w-2xl px-10 py-10">

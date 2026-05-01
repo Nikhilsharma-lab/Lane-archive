@@ -5,6 +5,7 @@ import { profiles, organizations } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { WorkspaceForm } from "@/components/settings/workspace-form";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { getStructuralRole, isStructuralAdmin } from "@/lib/structural-role";
 
 export default async function WorkspacePage() {
   const supabase = await createClient();
@@ -14,6 +15,8 @@ export default async function WorkspacePage() {
   if (!profile) redirect("/login");
   const [org] = await db.select().from(organizations).where(eq(organizations.id, profile.orgId));
   if (!org) redirect("/login");
+  const structuralRole = await getStructuralRole(user.id, profile.orgId);
+  const isAdmin = isStructuralAdmin(structuralRole);
 
   return (
     <div className="max-w-lg space-y-8">
@@ -25,13 +28,13 @@ export default async function WorkspacePage() {
         <CardHeader>
           <CardTitle>Organization details</CardTitle>
           <CardDescription>
-            {profile.role === "admin"
+            {isAdmin
               ? "Update your workspace name and slug."
               : "Contact your admin to change workspace settings."}
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <WorkspaceForm org={{ name: org.name, slug: org.slug, plan: org.plan }} isAdmin={profile.role === "admin"} />
+          <WorkspaceForm org={{ name: org.name, slug: org.slug, plan: org.plan }} isAdmin={isAdmin} />
         </CardContent>
       </Card>
     </div>
