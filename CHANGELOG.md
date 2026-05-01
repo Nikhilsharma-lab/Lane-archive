@@ -7,6 +7,57 @@ All notable changes are documented here. Update this file with every PR before m
 
 ---
 
+## 2026-05-01 — D1 partial close (Commits 1+2 of 4 shipped; Commit 3 deferred to D-Playwright infrastructure arc) + 3 new WORKING-RULES sub-bullets
+
+### Shipped — D1 (`/settings/members`)
+
+- **Commit 1 — action-layer revalidatePath URL fixes (`8bb7ac1`).** 5 files, +13/-6. Three corrections + one fold-in to align cache invalidation with Lane's actual route structure: `app/actions/members.ts:311-312` (C4 fix, `/dashboard/settings/...` → `/settings/...`), `app/actions/ownership.ts:159` (C3 sibling fix, `/dashboard/settings` → `/settings`), `app/actions/invites.ts:117-118` (createInvite revalidate fold-in, two new `revalidatePath` calls before return). Test assertions in `test/members-actions.test.ts:390-391` and `test/ownership-actions.test.ts:255` updated to match corrected paths. The C3 sibling bug was caught by a Refinement-1 grep across `app/actions/` for `/dashboard/settings` patterns — discipline-canon validation: the new "Route-group revalidatePath verification" sub-rule's prophecy played out exactly. Both C4 and C3 had been silently no-op'ing their cache invalidation since they shipped April 29 (no UI consumed those caches yet); D1 became the first downstream consumer.
+
+- **Commit 2 — UI wiring (`02efdc8`).** 4 files, +114/-100, net +14 lines. `components/settings/members-list.tsx`: import swap `@/app/actions/settings.removeMember` (legacy hard-delete) → `@/app/actions/members.removeMember` (C4 soft-delete via `left_at`); FormData refactor of `handleRemove`; deletion of role-edit UI dropdown + `handleRoleChange` + `ROLES`/`ROLE_LABELS` consts; new `Member` interface with `avatarUrl` + `structuralRole`; `data-member-id` attribute on row div for Playwright selectors. `components/team/invite-form.tsx`: ROLES enum aligned to `createInvite`'s validRoles (`pm/designer/developer/lead/admin`) — was `member/admin/guest` (workspace_role values); every submission failed validation with "Invalid role" until this commit. `app/(settings)/settings/members/page.tsx`: members query joins `workspace_members` for structural role display; pending invites query filters `isNull(acceptedAt) + gt(expiresAt, now())`; defense-in-depth `isNull(profiles.leftAt)` clause (Q1 lock — application-enforced invariants per spec §4.4). `components/settings/pending-invites.tsx`: deleted expired-section JSX + `isExpired` helper + `acceptedAt` prop (dead code post-filter). Sub-stop after Edit 1 fired the predicted design-coherence error exactly (`members.map` shape mismatch with new `Member` interface), confirming Edit 1 + Edit 3 design coherence before completing the commit.
+
+### Deferred
+
+- **Commit 3 (Playwright tests) deferred to "D-Playwright infrastructure" arc post-D5.** Two recon-debt class catches surfaced during Commit 3 attempt: (1) Refinement-2 hard gate caught CI environment gap — `.github/workflows/ci.yml` e2e job has only the workflow-level placeholder DATABASE_URL + no Supabase creds, so the auth fixture would have thrown at module load when imported in CI; (2) `supabase/test-seed.sql` inserts `auth.users` rows with bare `(id, email)` for FK-reference satisfaction — those rows are NOT recognized by Supabase Auth's admin API as real users (`getUserById`/`updateUserById` return "User not found"). The architectural fix (test-seed refactor + `admin.createUser` flow + CI env wiring) is wider than D1's tail and reusable across all 5 D-arc Playwright surfaces. Locked B2 deferral: ship D1 with full unit-test + tsc + lint + dev-server-smoke verification; round-trip Playwright verification ships in a focused 3-4h follow-up arc that does the test infrastructure once for the whole D-arc. New ROADMAP entry "D-Playwright infrastructure" inserted between D5 and E1.
+
+### Recon-debt class catches today (4)
+
+The discipline canon caught real bugs and architectural mismatches at recon time, not runtime:
+
+1. **Route-group revalidatePath bug** (Commit 1 source) — caught both C4's `members.ts` AND C3's `ownership.ts` via refinement grep; both had been shipping silent no-op cache invalidations since April 29. New WORKING-RULES sub-bullet codified.
+2. **Action-import freshness** (Commit 2 source) — caught `MembersList` calling legacy `@/app/actions/settings.removeMember` (hard-deletes profiles, violates spec §11.3 soft-delete) instead of C4's correct `@/app/actions/members.removeMember`. Production would have continued silently destroying historical references. New WORKING-RULES sub-bullet codified.
+3. **CI env contract gap** (Refinement-2 hard gate) — `e2e/global-setup.ts` early-returns when SUPABASE env missing (the established graceful-degradation pattern), but the proposed Commit 3 auth fixture would have thrown at module load, breaking imports for every test in the file. New WORKING-RULES sub-bullet codified ("Env-dependent infrastructure degrades, doesn't throw at module load").
+4. **Test-seed vs Supabase Auth semantics** (Commit 3 attempt) — `supabase/test-seed.sql`'s `INSERT INTO auth.users (id, email)` was designed for FK reference satisfaction in pg-tap tests; those rows are not real GoTrue users and admin API doesn't recognize them. Identified as test-infrastructure-architecture work; folded into the D-Playwright infrastructure arc.
+
+### WORKING-RULES.md (3 new sub-bullets under Pre-edit composition discipline)
+
+Discipline canon ratchets from 5 → 8 codified rules total. Pre-edit composition discipline section grows from 3 → 6 sub-bullets:
+
+- **Action-import freshness recon** — grep for stale legacy-action imports when shipping a new action layer. Codified after C4 hard-delete bug.
+- **Route-group revalidatePath verification** — verify path corresponds to actual rendered route by file-tree check, not spec text. Codified after C3+C4 sibling bugs.
+- **Env-dependent infrastructure degrades, doesn't throw at module load** — defer env checks to call-site; module-load throws break imports for downstream consumers. Codified after Refinement-2 catch.
+
+### Empirical case for the discipline canon
+
+D1 is the first arc where ALL three new sub-rules caught bugs that pre-existing rules would not have caught. Cumulative tally across C+D arcs: 7+ recon-debt class catches across 6 sessions (C2 schema-overlap, C3 RPC body shape, C4 enum overlap, D1 route-group revalidate × 2 [members + ownership], D1 action-import freshness, D1 env-degradation, D1 test-seed-vs-GoTrue). The pattern is consistent: each arc surfaces one or more "recon captured the data but didn't flag the gotcha" findings; each finding becomes a sub-rule that catches that class going forward; subsequent arcs catch fewer surprises in the established classes. The canon is empirically load-bearing — shipping an arc without exercising recon discipline now correlates with shipping bugs that pre-merge audits cannot catch.
+
+### ROADMAP.md
+
+- D1 marked Shipped (Commits 1+2 of 4); Commit 3 deferred to D-Playwright infrastructure arc with full sub-task scope.
+- New "D-Playwright infrastructure" entry inserted between D5 and E1 (~3-4h focused session, post-D5).
+- 7 new parking-lot entries: 3 createInvite spec gaps (already-member, duplicate-invite, permission-error-string-drift), members/page.tsx `@/db` import on RLS migration list, diagnostic-script pattern formalization (load-bearing across C2/C3/C4 + D1), CI env wiring for D-arc Playwright (admin task), test-fixture env contract pointer.
+- Active items: 96 → 103.
+
+### CLAUDE.md
+
+- Part 16 D1 entry appended capturing arc structure, discipline-canon ratchet, and follow-up arc placement.
+
+### PRs / commits today
+
+- 8bb7ac1 fix(actions): correct (settings) route-group revalidatePath URLs + fold createInvite revalidate
+- 02efdc8 feat(d1): wire /settings/members UI to corrected action contracts
+
+---
+
 ## 2026-04-30 — Infra hygiene + Phase D unblock (PR #84 merged, #85/#68 closed) + Lane Dev verification + production deferral
 
 ### Merged

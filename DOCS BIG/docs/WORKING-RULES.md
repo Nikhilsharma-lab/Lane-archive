@@ -271,6 +271,99 @@ cross-table role/status comparison. Saves: structurally impossible
 comparisons that pass review on shape but fail at tsc, AND silent-bug
 paths where partial overlap enables wrong behavior.
 
+**Action-import freshness recon.** When adding or refactoring server
+actions (e.g., creating a new action layer like
+`app/actions/members.ts`), the existing UI may already import a
+same-named action from a legacy module. Stale imports cause silent
+wiring bugs — the UI calls the old action; the new canonical action
+is unused; tests pass on the new action while the UI exercises the
+old one with different semantics.
+
+Before declaring an action layer complete, grep:
+
+```bash
+grep -rn "import.*<actionName>" app/ components/ --include="*.tsx"
+grep -rn "from \"@/app/actions/<old-module>\"" app/ components/
+```
+
+For each match, verify it points to the canonical (new) action, not
+a legacy stub. If a legacy action exists with the same name in a
+different module, decide explicitly: rename the new one, delete the
+legacy stub, or migrate consumers. Don't ship two same-named actions
+with different semantics in the codebase simultaneously.
+
+Codified after C4 closed with `members-list.tsx` still calling
+`@/app/actions/settings.removeMember` (legacy hard-delete) instead of
+the C4 `@/app/actions/members.removeMember` (spec-compliant
+soft-delete via `left_at`). Tests passed on the new action;
+production would have continued silently destroying historical
+references via the old action. Caught in D1 PART 1a recon. Cost:
+~2 min grep per new action layer. Saves: silent wiring bugs that
+only manifest when a downstream feature finally uses the new action.
+
+**Route-group revalidatePath verification.** When introducing the
+first `revalidatePath()` call in a server action, verify the path
+corresponds to an actual rendered route by checking the file tree —
+NOT by reading the spec or assuming a `/dashboard/` prefix. Next.js
+App Router route groups (parenthesized directory names like
+`app/(settings)/`) are URL-invisible: the `(settings)` segment is
+stripped from the URL. A page at
+`app/(settings)/settings/members/page.tsx` is served at
+`/settings/members`, not `/dashboard/settings/members`.
+
+Before adding `revalidatePath()`, run:
+
+```bash
+find app -type f -name "page.tsx" | grep <route-fragment>
+```
+
+Compose the URL by reading the file path, stripping `(group)/`
+segments, and stripping the leading `app/`. Verify against the
+running dev server by hitting the URL.
+
+Action-layer unit tests do not exercise revalidatePath semantically —
+they assert the call happens but not against what path. Wrong paths
+therefore pass tsc, lint, and tests; the bug surfaces only when a
+downstream UI consumer renders against the stale cache.
+
+Codified after C4 shipped `removeMember` with
+`revalidatePath("/dashboard/settings/members")` — a route that
+doesn't exist. Bug was invisible until D1 became the first consumer.
+Refinement-1 grep across `app/actions/` caught a sibling bug in C3
+`ownership.ts:159` (transferOwnership had the same wrong-path
+pattern). Caught in D1 PART 1a recon by file-tree comparison. Cost:
+~30 seconds per new revalidatePath. Saves: silent cache-stale bugs
+that go undetected through entire phases.
+
+**Env-dependent infrastructure degrades, doesn't throw at module
+load.** Code that depends on environment variables for runtime
+behavior — test fixtures, rate limiters, email senders, third-party
+clients — must not throw during module evaluation when env is
+partial. Module-load throws break imports for every downstream
+consumer, including code paths that don't need the missing env,
+turning a configuration gap into a complete subsystem outage.
+
+The required pattern: defer env checks to the call site where the
+env is actually used. Test fixtures use `test.skip()` semantics or
+per-call throws. Email senders no-op (matching Lane's existing
+`lib/email/index.ts` pattern with `RESEND_API_KEY`). Rate limiters
+fail-closed at request time, not at import time. Third-party clients
+lazy-instantiate.
+
+When a call-site throw fires, the error message must name the
+missing env var explicitly and point to the parking-lot or issue
+tracking the configuration fix. Silent skips are forbidden — they
+cause the same silent-failure class as missing tests.
+
+Codified after D1 Commit 3 surfaced an auth fixture that would have
+thrown at module load when SUPABASE env was missing in CI, cascading
+import failures into every test that imported the fixture, even
+tests with `test.skip` guards in place. Caught by the Refinement-2
+hard gate before the throw shipped. Pre-existing precedents in Lane:
+`lib/email/index.ts` no-ops on missing `RESEND_API_KEY` (good);
+`e2e/global-setup.ts` early-returns on missing SUPABASE env (good).
+This rule generalizes those patterns into a discipline.
+
 ## Pre-push CI status check
 
 Before `git push origin main`, verify the latest CI run on main is
