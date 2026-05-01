@@ -1,11 +1,12 @@
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { db } from "@/db";
-import { profiles, organizations } from "@/db/schema";
-import { eq } from "drizzle-orm";
+import { profiles, organizations, workspaceMembers } from "@/db/schema";
+import { eq, and, ne, isNull } from "drizzle-orm";
 import { WorkspaceForm } from "@/components/settings/workspace-form";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import { getStructuralRole, isStructuralAdmin } from "@/lib/structural-role";
+import { getStructuralRole, isStructuralAdmin, isStructuralOwner } from "@/lib/structural-role";
+import { OwnershipTransfer } from "@/components/settings/ownership-transfer";
 
 export default async function WorkspacePage() {
   const supabase = await createClient();
@@ -17,6 +18,34 @@ export default async function WorkspacePage() {
   if (!org) redirect("/login");
   const structuralRole = await getStructuralRole(user.id, profile.orgId);
   const isAdmin = isStructuralAdmin(structuralRole);
+  const isOwner = isStructuralOwner(structuralRole);
+
+  const otherMembers = await db
+    .select({
+      userId: workspaceMembers.userId,
+      fullName: profiles.fullName,
+      email: profiles.email,
+    })
+    .from(workspaceMembers)
+    .innerJoin(profiles, eq(workspaceMembers.userId, profiles.id))
+    .where(
+      and(
+        eq(workspaceMembers.workspaceId, profile.orgId),
+        ne(workspaceMembers.userId, user.id),
+        isNull(profiles.leftAt),
+      ),
+    );
+
+  const [currentOwner] = await db
+    .select({ fullName: profiles.fullName })
+    .from(workspaceMembers)
+    .innerJoin(profiles, eq(workspaceMembers.userId, profiles.id))
+    .where(
+      and(
+        eq(workspaceMembers.workspaceId, profile.orgId),
+        eq(workspaceMembers.role, "owner"),
+      ),
+    );
 
   return (
     <div className="max-w-lg space-y-8">
@@ -36,6 +65,25 @@ export default async function WorkspacePage() {
         <CardContent>
           <WorkspaceForm org={{ name: org.name, slug: org.slug, plan: org.plan }} isAdmin={isAdmin} />
         </CardContent>
+      </Card>
+      <Card>
+        <CardHeader>
+          <CardTitle>Workspace ownership</CardTitle>
+          <CardDescription>
+            {isOwner
+              ? "You're the owner. Transfer ownership to another member if you're stepping down."
+              : `${currentOwner?.fullName ?? "Someone"} is the current owner.`}
+          </CardDescription>
+        </CardHeader>
+        {isOwner && (
+          <CardContent>
+            <OwnershipTransfer
+              otherMembers={otherMembers}
+              isOwner={isOwner}
+              workspaceName={org.name}
+            />
+          </CardContent>
+        )}
       </Card>
     </div>
   );
