@@ -7,6 +7,70 @@ All notable changes are documented here. Update this file with every PR before m
 
 ---
 
+## 2026-05-02 — D5 ships (`/signup` spec compliance + recovery + latent C1 fix) + Phase D COMPLETE + canon ratchet 12 → 13
+
+D5 closes Phase D with `/signup` spec compliance fixes, completion of spec §5.6's idempotent recovery story, and a substantive bonus: the programmatic State C smoke caught a latent C1 middleware redirect-loop bug that had been in production since April 28. The recovery flow was effectively unreachable code (the redirect loop would have broken any user who hit it); D5 fixed it before the bug ever fired. Two substantive code commits + one fix-forward + this docs sync.
+
+### Shipped — D5 (`/signup` spec compliance + recovery + latent C1 fix)
+
+- **Commit 1 (`6eab370`).** 4 files, +273/-163. Spec compliance: §5.5 strict email-already-registered alignment (returns `{error, errorCode}` with inline Sign in link rendering; removed auto-recovery via `signInWithPassword` per Q-D5-1 lock — the auto-recovery had silent-sign-in semantic failure modes); §5.7 audit event (`auth.signup.succeeded` with workspace_id + user_id + email_domain; single-event-per-call policy consistent with C2/C3/C4 + audit_log.workspace_id NOT NULL constraint blocks pre-workspace events); §5.5 workspace name length validation (`maxLength={100}` + server check returning verbatim spec error). Recovery completion (Q-D5-5 B addition): `/signup` page now reads `user.user_metadata.pending_full_name` + `pending_org_name` when `?recovery=needs_setup` is set, pre-fills form inputs. Recovery banner copy adapts based on whether prefill data is present. Completes spec §5.6's idempotent self-healing story end-to-end. Latent C1 middleware bug fix (substantive bonus): added explicit `/signup?recovery=needs_setup` exception to middleware so authenticated users on the recovery flow are not bounced to `/dashboard`. Bug had been in production since April 28 but never fired because the unreachable path was never exercised by any real user. Architecture refactor: `/signup` page from inline client component to server-component pattern matching `/invite/[token]/page.tsx` D4 pattern. New `components/auth/signup-form.tsx` (162 lines) extracted as client form with props for recovery + prefill values.
+
+- **Fix-forward (`7a5f6a4`).** 1 file, +36/-30. D5 Commit 1 broke `test/auth-signup.test.ts` CI: (1) the `@/db/schema` mock didn't export the new `auditLog` reference that signup() now uses for the audit event insert; (2) Tests 3+4 still asserted the OLD auto-recovery flow (signInWithPassword fallback) which Q-D5-1 removed. Fixes: added `auditLog` to schema mock + made `db` mock chainable for `db.insert(auditLog).values()` (mirrors D2 Commit 3 Test 7 pattern); rewrote Tests 3+4 to assert spec-compliant `{error, errorCode: 'email_already_registered'}` return shape + assert no signInWithPassword/bootstrap/redirect on duplicate-email. **2nd instance of pre-push-verification-missed-late-edit-regression pattern** (D3 apostrophe escapes was 1st). Methodology gap: my pre-push verification ran `npm test` BEFORE adding the audit_log insert and didn't re-run after the late edit. Working Rule 10 ("build before push") needs a sibling at fourth instance: "re-run npm test after any change between last-pass and push, even orthogonal-seeming ones." Tracking as 2nd-instance candidate.
+
+- **Commit 2/3 (this commit) — docs sync.** 4 files: this CHANGELOG entry, ROADMAP D5 marked shipped + Phase D COMPLETE + 4 parking-lot adds + count 118 → 121 + D-Playwright arc unblocked, WORKING-RULES Rule 9 in-place sharpening (canon ratchet 12 → 13), CLAUDE.md Part 16 D5 entry + headers bumped (Phase D COMPLETE).
+
+### Major findings
+
+**Latent C1 middleware redirect-loop bug.** The middleware redirected authenticated users from `/signup` unconditionally, creating a loop with the dashboard layout's `redirect('/signup?recovery=needs_setup')`. Bug shipped April 28 in C1; was production-hidden because every successful signup writes the metadata stash, so `ensureBootstrapped` never returned `needs_workspace_setup` for any real user. The recovery flow was effectively unreachable code in production. D5's programmatic State C smoke deliberately constructed the unreachable state and caught the bug before it ever fired in production. **5th instance of "local verification subset of CI verification" pattern** (test-fixture sign-in-ability, URL-drift grep, structural-role gating, lint-vs-build, now middleware-coverage on unreachable code paths). Working Rule 10 already codifies the general pattern; this instance reinforces empirical case.
+
+**C1 already shipped most of D5's surface.** **2nd instance of recon-finding-of-already-shipped-infrastructure pattern** (D4 first). D5 reduced from "from-scratch /signup build" to "close 3 spec-compliance gaps + complete recovery story + fix latent bug." **11th+ recon-debt class catch across C+D arcs.** Track for fourth-instance codification trigger at E-arc.
+
+### Discipline canon ratchet (12 → 13)
+
+Two data points (D4 first, D5 second) for programmatic-smoke pattern pulled the codification trigger per D4 close parking-lot policy. **Working Rule 9 (Manual smoke prerequisite verification) sharpened in-place** to prefer programmatic smoke when feasible (manual smoke as fallback). Same scope (smoke prerequisite discipline), updated implementation guidance. Canon stays coherent — Rule 9 got sharper rather than the canon getting longer with a new sibling Rule 13 (overlapping content with Rule 9 was the alternative; rejected).
+
+The sharpened Rule 9 documents both timestamps: original codification (D2 close) + D5-close ratchet. Empirical case: D4 PathB+C smoke + D5 StateA+B+C smoke = 5 successful programmatic-smoke applications across 2 arcs. D5's StateC specifically caught the latent C1 middleware bug that manual smoke would never have exposed because no real user would organically construct the auth-user-without-workspace state.
+
+Empirical case for the canon: **11+ recon-debt class catches across the C+D arcs.**
+
+### Spec drifts documented
+
+- **§5.7 single-event-per-call:** spec calls for 3 audit events (`auth.signup.attempted`/`succeeded`/`failed`); Lane ships 1 event (`succeeded`). Reasoning: `audit_log.workspace_id` is NOT NULL, preventing pre-workspace events. Single-event-per-call policy consistent with C2/C3/C4 precedent. Principled drift, documented. Schema option for future audit expansion (nullable workspace_id) parking-lotted; not currently justified.
+- **§5.4 firstName pre-fill:** UX polish on workspace name placeholder ("`{firstName}'s workspace`"). Deferred per Q-D5-3 lock. Static placeholder remains. Trigger: onboarding revisit or user feedback.
+
+### Phase D COMPLETE
+
+| Item | Status | Hash |
+|---|---|---|
+| **D1 — `/settings/members`** | Partial-shipped (Commits 1+2 of 4; Commit 3 deferred to D-Playwright) | `93146c0` |
+| **D2 — `/settings/workspace` ownership transfer** | COMPLETE | `093b33f` |
+| **D3 — `/settings/profile` + leave workspace** | COMPLETE | `0012e2a` |
+| **D4 — `/invite/[token]` page-level pre-detection** | COMPLETE | `a513830` |
+| **D5 — `/signup` + recovery + latent C1 fix** | COMPLETE | this commit |
+
+5 items shipped across 4 days (April 30 → May 2). ~30+ commits including arc-close docs syncs. Working rules canon ratcheted 8 → 13 sub-bullets. Active parking lot grew from ~67 (D1 close) to 121 (D5 close).
+
+**D-Playwright infrastructure arc unblocked next** — productionize the validated programmatic-smoke pattern across `e2e/d{1-5}.spec.ts` using create-fresh-user-per-test. Estimated 1.5-2h post-D-arc-close.
+
+### Files (D5 arc total)
+
+- `app/(auth)/signup/page.tsx` (refactored from inline client to server component, +30/-130)
+- `app/actions/auth.ts` (+85, compliance fixes + audit event)
+- `components/auth/signup-form.tsx` (NEW, 162 lines)
+- `middleware.ts` (+12, recovery exception fix)
+- `test/auth-signup.test.ts` (+36/-30, fix-forward)
+
+5 files across 1 substantive commit + 1 fix-forward + 4 docs files in this docs commit. tsc clean, 183/183 unit tests, lint baseline +1 from D4 (29 — same `@/db` RLS-gap class), build clean.
+
+### Refs
+
+- Commits: `6eab370`, `7a5f6a4` (fix-forward), `[this commit]`
+- Spec: `user-flows-spec.md` §5 (self-signup) + §5.6 (idempotent self-healing recovery)
+- Working rules: `WORKING-RULES.md` Rule 9 (sharpened in-place); empirical case Rule 10 (5th instance)
+- Roadmap: `DOCS BIG/docs/ROADMAP.md` D5 entry, D-Playwright arc unblocked, 4 parking-lot adds, count 118 → 121
+
+---
+
 ## 2026-05-02 — D4 ships (`/invite/[token]` page-level pre-detection)
 
 D4 closes with `/invite/[token]` fully wired to spec §7 acceptance flow. One substantive code commit + this docs sync — **smaller arc than D2/D3** because PART 0 recon caught that C2 already shipped most of D4's infrastructure (`acceptInvite` action, `InviteSignupForm` component, `/invite/[token]` route, `invites` schema). Without recon, D4 might have been composed as a from-scratch build duplicating existing infrastructure.

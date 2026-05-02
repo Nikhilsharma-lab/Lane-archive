@@ -420,32 +420,67 @@ FKs to `auth.users` (CASCADE rules ruled out DELETE+CREATE),
 INSERT is the viable path, but it's its own focused infrastructure
 work rather than a smoke-step add-on.
 
-**Manual smoke prerequisite verification.** When recommending manual
-smoke instructions, verify the prerequisite environmental state at
-the moment instructions are issued — don't rely on memory of
-session-earlier verifications. Specifically: (a) sign-in works (or
-the sign-up flow is the smoke entry point), (b) the page route
-resolves (no recent code change broke routing), (c) test users
-exist with usable credentials (per the test-fixture sign-in-ability
-rule above), (d) any external services the smoke exercises are
-reachable (Resend, Supabase, etc.).
+**Smoke prerequisite verification — programmatic preferred, manual
+fallback.** When recommending smoke instructions, verify the
+prerequisite environmental state at the moment instructions are
+issued — don't rely on memory of session-earlier verifications.
 
-Required pattern: before issuing a manual smoke checklist, run a
-30-second pre-flight (verify sign-in via dev server, verify the
-target page returns 200, verify any required test data is present
-in the DB). If any prerequisite fails, recompose the smoke against
-the actual current state. The recon scripts pattern from C1 onwards
-(audit scripts, recon throwaways) is the canonical pre-flight
-mechanism — run it before composing smoke text, not after the user
-has already started executing.
+**Prefer programmatic smoke** (Playwright + admin API + Drizzle,
+~25-80 seconds per smoke against real Lane Dev) when fixture state
+can be reliably constructed programmatically. Programmatic smoke
+catches edge-state failures that manual smoke can't reach because
+manual smoke can't construct unreachable production states (e.g.,
+D5's State C exposed a latent C1 middleware redirect-loop bug by
+deliberately creating an auth-user-without-workspace state that no
+real user would have organically reached).
 
-Codified after D2 sessions had three smoke-pass redesigns in a row
-caused by environmental drift Claude.ai didn't re-verify. Memory of
-"this worked an hour ago" is unreliable when sessions span multiple
-hours and the dev environment is mutating concurrently with
-composition. Sibling to "Test-fixture sign-in-ability awareness"
-above — that rule covers a specific known gotcha; this rule covers
-the general re-verify discipline.
+Pattern for programmatic smoke:
+- Scripts go in `scripts/_*.ts` (throwaway underscore-prefix)
+- Use `chromium` from `@playwright/test` for headless drive
+- Use `supabase.auth.admin.createUser` for fresh test users
+  (real GoTrue users with known passwords; do NOT promote
+  test-seed.sql FK-stub fixtures — see "Test-fixture sign-in-ability
+  awareness" rule above)
+- Use Drizzle `db.insert` / `db.delete` for supporting rows
+  (profile, invite, workspace_members) at the new UUIDs
+- Cleanup in `finally` blocks: delete invite rows + profile rows +
+  `admin.deleteUser`
+- Delete the script post-validation; pattern lives in arc commit
+  message + Part 16 + this WORKING-RULES rule until D-Playwright
+  arc productionizes as durable e2e/*.spec.ts
+
+**Manual smoke is the fallback** when fixtures don't permit
+programmatic construction. Specifically: (a) sign-in works (or the
+sign-up flow is the smoke entry point), (b) the page route resolves
+(no recent code change broke routing), (c) test users exist with
+usable credentials (per the test-fixture sign-in-ability rule
+above), (d) any external services the smoke exercises are reachable
+(Resend, Supabase, etc.). Before issuing a manual smoke checklist,
+run a 30-second pre-flight (verify sign-in via dev server, verify
+the target page returns 200, verify any required test data is
+present in the DB). If any prerequisite fails, recompose the smoke
+against the actual current state.
+
+Original codification (D2 close): after three D2 sessions had
+smoke-pass redesigns caused by environmental drift Claude.ai
+didn't re-verify. Memory of "this worked an hour ago" is unreliable
+when sessions span multiple hours and the dev environment is
+mutating concurrently with composition.
+
+Sharpened (D5 close, canon ratchet 12 → 13): two independent
+successful applications of programmatic smoke (D4 PathB+C, D5
+StateA+B+C) demonstrated the pattern works against real fixtures
+in <30s per smoke. D5's StateC specifically caught a latent C1
+middleware redirect-loop bug that manual smoke would never have
+exposed because no real user would organically construct the
+auth-user-without-workspace state. Two data points justify
+upgrading from "manual smoke is preferred default" to "programmatic
+smoke is preferred default; manual is fallback when fixtures
+don't permit." Sibling to "Test-fixture sign-in-ability awareness"
+above — that rule covers what fixtures CAN'T do (FK-stubs not
+sign-in-able); this rule covers what programmatic-smoke CAN do
+(create fresh users that ARE sign-in-able + Drizzle-insert
+supporting rows + Playwright drive against real dev server).
 
 **Run `npm run build` before pushing UI-touching commits.** Lane's
 pre-push verification chain runs `npx tsc --noEmit`, `npm test`, and
