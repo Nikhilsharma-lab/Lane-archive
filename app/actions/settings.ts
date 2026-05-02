@@ -129,41 +129,12 @@ export async function revokeInvite(inviteId: string) {
 }
 
 // ─── Danger Zone ─────────────────────────────────────────────────────────────
-
-export async function leaveOrg() {
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return { error: "Not authenticated" };
-
-  // Read profile first to check admin constraint before entering withUserDb
-  let isLastAdmin = false;
-  let orgId: string | null = null;
-
-  await withUserDb(user.id, async (db) => {
-    const [me] = await db.select().from(profiles).where(eq(profiles.id, user.id));
-    if (!me) return;
-    orgId = me.orgId;
-
-    if (me.role === "admin") {
-      const [row] = await db
-        .select({ count: count() })
-        .from(profiles)
-        .where(and(eq(profiles.orgId, me.orgId), eq(profiles.role, "admin")));
-      isLastAdmin = Number(row.count) <= 1;
-    }
-  });
-
-  if (isLastAdmin) {
-    return { error: "You're the only admin. Assign another admin before leaving." };
-  }
-
-  await withUserDb(user.id, async (db) => {
-    await db.delete(profiles).where(eq(profiles.id, user.id));
-  });
-
-  await supabase.auth.signOut();
-  redirect("/login");
-}
+// leaveOrg removed at D3 Commit 2 — replaced by leaveWorkspace at /settings/profile
+// (canonical action in app/actions/members.ts). Legacy was spec-incorrect on three
+// points: hard-deleted profiles row (violates §10.3 soft-delete), gated on
+// profile.role === "admin" (wrong permission model — should be structural via
+// workspace_members.role), and signed out + redirected to /login (conflated
+// leaving a workspace with leaving Lane).
 
 export async function deleteOrg(confirmedSlug: string) {
   const supabase = await createClient();

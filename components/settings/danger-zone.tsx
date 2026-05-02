@@ -1,27 +1,24 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { leaveOrg, deleteOrg } from "@/app/actions/settings";
+import { deleteOrg } from "@/app/actions/settings";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 
+// Leave workspace lives at /settings/profile per D3 Commit 1 (spec §10.1 trigger
+// surface). Owner-blocked branch in that flow — owners must transfer ownership
+// first via /settings/workspace. This component now scopes to delete-workspace
+// only (owner-only destructive action per spec).
+
 interface Props { isAdmin: boolean; orgSlug: string; }
 
 export function DangerZone({ isAdmin, orgSlug }: Props) {
-  const [showLeaveConfirm, setShowLeaveConfirm] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleteInput, setDeleteInput] = useState("");
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
-
-  function handleLeave() {
-    startTransition(async () => {
-      const result = await leaveOrg();
-      if (result?.error) { setError(result.error); setShowLeaveConfirm(false); }
-    });
-  }
 
   function handleDelete() {
     if (deleteInput !== orgSlug) return;
@@ -38,38 +35,6 @@ export function DangerZone({ isAdmin, orgSlug }: Props) {
           <AlertDescription>{error}</AlertDescription>
         </Alert>
       )}
-
-      <Card>
-        <CardHeader>
-          <CardTitle>Leave workspace</CardTitle>
-          <CardDescription>
-            You&apos;ll lose access to all requests, designs, and team data.
-            {isAdmin && " If you are the only admin, assign another admin first."}
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          {showLeaveConfirm ? (
-            <div className="space-y-3">
-              <p className="text-sm text-foreground">Are you sure? This cannot be undone.</p>
-              <div className="flex gap-2">
-                <Button variant="destructive" onClick={handleLeave} disabled={isPending}>
-                  {isPending ? "Leaving..." : "Yes, leave"}
-                </Button>
-                <Button variant="outline" onClick={() => setShowLeaveConfirm(false)}>
-                  Cancel
-                </Button>
-              </div>
-            </div>
-          ) : (
-            <Button
-              variant="destructive"
-              onClick={() => { setError(null); setShowLeaveConfirm(true); }}
-            >
-              Leave workspace
-            </Button>
-          )}
-        </CardContent>
-      </Card>
 
       {isAdmin && (
         <Card className="ring-destructive/30">
