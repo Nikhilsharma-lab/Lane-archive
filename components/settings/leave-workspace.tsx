@@ -38,7 +38,7 @@ export function LeaveWorkspace({ isOwner, workspaceName }: Props) {
   if (isOwner) {
     return (
       <p className="text-sm text-muted-foreground">
-        You're the workspace owner.{" "}
+        You&apos;re the workspace owner.{" "}
         <Link
           href="/settings/workspace"
           className="text-foreground underline hover:no-underline"
@@ -75,7 +75,7 @@ export function LeaveWorkspace({ isOwner, workspaceName }: Props) {
           <DialogHeader>
             <DialogTitle>Leave {workspaceName}?</DialogTitle>
             <DialogDescription>
-              You'll lose access to all Requests, ideas, and comments. Your
+              You&apos;ll lose access to all Requests, ideas, and comments. Your
               historical activity stays — teammates will see your name marked
               as &quot;(no longer on team)&quot;. You can&apos;t undo this.
             </DialogDescription>
