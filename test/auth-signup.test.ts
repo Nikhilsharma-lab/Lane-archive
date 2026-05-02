@@ -48,10 +48,21 @@ vi.mock("next/cache", () => ({
   revalidatePath: mockRevalidatePath,
 }));
 
-// signup() doesn't use db; auth.ts imports it for ensureBootstrapped's fast-path.
+// signup() now uses db for db.insert(auditLog) on success path (D5 Commit 1).
 // Mock prevents postgres() from running at module load (DATABASE_URL not set in unit env).
-vi.mock("@/db", () => ({ db: {} }));
-vi.mock("@/db/schema", () => ({ workspaceMembers: {} }));
+// db.insert(auditLog).values({...}) needs both the schema reference AND the chain
+// terminals on mockDb — the existing tests covered Test 1-7 paths that didn't reach
+// the audit insert; D5 Commit 1's success path triggers the chain. Pattern mirrors
+// D2 Commit 3 Test 7 extension for ownership.transfer.notification.sent.
+vi.mock("@/db", () => ({
+  db: {
+    insert: vi.fn().mockReturnValue({ values: vi.fn().mockResolvedValue(undefined) }),
+  },
+}));
+vi.mock("@/db/schema", () => ({
+  workspaceMembers: {},
+  auditLog: { id: "audit_log.id_col" },
+}));
 
 import { signup } from "@/app/actions/auth";
 
@@ -135,58 +146,53 @@ describe("signup() — branch coverage", () => {
     expect(mockRedirect).not.toHaveBeenCalled();
   });
 
-  it("Test 3: 'already registered' recovery → signIn → bootstrap → redirect /dashboard", async () => {
+  // D5 Commit 1 Q-D5-1 lock: removed auto-recovery via signInWithPassword.
+  // Both error-message-includes-already-registered AND identities[]=0 paths
+  // now return spec-compliant error immediately. Tests 3+4 updated from
+  // "test the auto-recovery happy path" to "test the spec-compliant error
+  // shape per spec §5.5 row 1."
+  it("Test 3: 'already registered' error → returns spec error + errorCode, NO signIn/bootstrap/redirect", async () => {
     mockSignUp.mockResolvedValueOnce({
       data: { user: null },
       error: { message: "User already registered" },
     });
-    mockSignInWithPassword.mockResolvedValueOnce({
-      data: { user: { id: "uid-3" } },
-      error: null,
-    });
-    mockBootstrap.mockResolvedValueOnce({ orgId: "org-3", profileCreated: false });
 
-    await signup(makeFormData({
+    const result = await signup(makeFormData({
       email: "carol@acme.com",
       password: "secret123",
       fullName: "Carol",
       orgName: "Acme",
     }));
 
-    expect(mockSignInWithPassword).toHaveBeenCalledWith({
-      email: "carol@acme.com",
-      password: "secret123",
+    expect(result).toEqual({
+      error: "An account with this email already exists.",
+      errorCode: "email_already_registered",
     });
-    expect(mockBootstrap).toHaveBeenCalledWith(expect.objectContaining({
-      userId: "uid-3",
-      orgName: "Acme",
-    }));
-    expect(mockRedirect).toHaveBeenCalledWith("/dashboard");
+    expect(mockSignInWithPassword).not.toHaveBeenCalled();
+    expect(mockBootstrap).not.toHaveBeenCalled();
+    expect(mockRedirect).not.toHaveBeenCalled();
   });
 
-  it("Test 4: confirmed-dup (identities empty) → signIn → bootstrap → redirect /dashboard", async () => {
+  it("Test 4: confirmed-dup (identities empty) → returns spec error + errorCode, NO signIn/bootstrap/redirect", async () => {
     mockSignUp.mockResolvedValueOnce({
       data: { user: { id: "uid-4", identities: [] } },
       error: null,
     });
-    mockSignInWithPassword.mockResolvedValueOnce({
-      data: { user: { id: "uid-4" } },
-      error: null,
-    });
-    mockBootstrap.mockResolvedValueOnce({ orgId: "org-4", profileCreated: false });
 
-    await signup(makeFormData({
+    const result = await signup(makeFormData({
       email: "dave@acme.com",
       password: "secret123",
       fullName: "Dave",
       orgName: "Acme",
     }));
 
-    expect(mockSignInWithPassword).toHaveBeenCalledOnce();
-    expect(mockBootstrap).toHaveBeenCalledWith(expect.objectContaining({
-      userId: "uid-4",
-    }));
-    expect(mockRedirect).toHaveBeenCalledWith("/dashboard");
+    expect(result).toEqual({
+      error: "An account with this email already exists.",
+      errorCode: "email_already_registered",
+    });
+    expect(mockSignInWithPassword).not.toHaveBeenCalled();
+    expect(mockBootstrap).not.toHaveBeenCalled();
+    expect(mockRedirect).not.toHaveBeenCalled();
   });
 
   it("Test 5: bootstrap failure → returns user-facing error + console.error rich payload, no redirect", async () => {
