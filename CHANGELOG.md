@@ -7,6 +7,25 @@ All notable changes are documented here. Update this file with every PR before m
 
 ---
 
+## 2026-05-02 — Issue triage session: postcss bump (#83) + audit thread closed (#39) + uuid alert dismissed
+
+Housekeeping pass on the 10-issue open backlog. Three resolutions landed; six items remain blocked on owner-only actions (Vercel/Supabase UI) or the #64 reconciliation chokepoint.
+
+### Shipped
+
+- **#83 — Dependabot triage.** Bumped direct `postcss` pin `^8.5.12 → ^8.5.13` and added `postcss: ^8.5.13` to `overrides` to force Next's transitive `postcss@8.4.31` (the actually vulnerable copy) to the patched version. All 5 copies of postcss in the dep tree now resolve to 8.5.13. Real exposure was nil (Lane doesn't stringify user CSS to a browser context) but the override removes Dependabot noise. Companion uuid alert (#4) dismissed via API as `tolerable_risk` — `resend → svix → uuid@10.0.0` path doesn't exercise the v3/v5/v6 buffer-bounds code; major-bump risk into transitive svix dep > zero exposure. Shipped via [#91](https://github.com/Nikhilsharma-lab/Lane/pull/91) (squash-merge `2a02219`).
+- **#39 — Security audit follow-up closed.** All 6 audit PRs verified MERGED (#34, #36, #40, #44, #46, #48). Remaining ops items tracked in their own issues (#41, #42, #47, #71, #64). Closing the parent tracker — keeps the issue surface honest about what's actually blocked vs. what's done.
+
+### Filed / dismissed
+
+- Dependabot alert #4 (uuid <14.0.0) — dismissed `tolerable_risk` with rationale logged. Will revisit if svix upstream bumps.
+
+### Open backlog (post-session)
+
+- **P0 chokepoints (owner action):** #64 (production schema drift — A/B/C reconciliation decision), #78 (`profiles.left_at` missing — 1-line `ALTER TABLE` patch ready, awaiting Supabase Studio run), #71 (RLS decorative — blocked on #64).
+- **Owner UI tasks:** #47 (UPSTASH env vars in Vercel Prod), #90 (Vercel bypass secret + GH secret — code already wired by [#89](https://github.com/Nikhilsharma-lab/Lane/pull/89)).
+- **Code work blocked on chokepoints:** #41 (apply 0009 — blocked by #64), #42 (migrate `@/db` callers — blocked by #71), #87 (isolated CI for integration tests — needs owner direction on Supabase test project).
+
 ## 2026-05-02 — D-Playwright infrastructure ships + Phase D + D-Playwright FULLY COMPLETE + canon ratchet 13 → 16
 
 D-Playwright closes the D-arc by productionizing the validated programmatic-smoke pattern (D4 first data point, D5 second) into durable e2e/*.spec.ts files. **Phase D + D-Playwright FULLY COMPLETE** at this commit. 4 substantive code commits + this docs sync. Three latent production bugs caught by programmatic smoke during the arc — bugs that existed in unreachable code paths normal usage doesn't exercise. Discipline canon ratcheted 13 → 16 sub-bullets / top-level rules: 3 new codifications + Rule 9 empirical-case strengthening.
