@@ -1,6 +1,6 @@
 import { Resend } from "resend";
 import postgres from "postgres";
-import { figmaDriftEmail, weeklyDigestEmail } from "./templates";
+import { figmaDriftEmail, signupNotificationEmail, weeklyDigestEmail } from "./templates";
 
 // Belt and suspenders: refuse to load the module if misconfigured.
 // NODE_ENV=production with ENABLE_TEST_EMAIL_CAPTURE=true is a
@@ -158,4 +158,47 @@ export async function sendWeeklyDigestEmail(params: {
     isFirstDigest: params.isFirstDigest,
   });
   await sendEmail({ to: params.to, subject, html });
+}
+
+/**
+ * Notify the founder when a new user signs up for Lane (spec §4.8 / §5).
+ * Recipient is read from LANE_FOUNDER_EMAIL env var per Q-E1-1 lock; if
+ * the env var is unset the wrapper no-ops with a console.log so dev/test
+ * environments without founder-email configuration don't surface errors.
+ *
+ * Pattern note: this wrapper routes through the sendEmail chokepoint
+ * (NOT a direct Resend call) so test capture works uniformly. Explicit
+ * choice to avoid the !resend early-return drift used by sendFigmaDriftEmail
+ * + sendWeeklyDigestEmail (parking-lotted 2026-04-20).
+ *
+ * Fire-and-forget by design — caller should `void` this. If founder email
+ * delivery fails, signup still completes successfully.
+ */
+export async function sendSignupNotificationEmail(params: {
+  email: string;
+  fullName: string;
+  orgName: string;
+  signedUpAt: string;
+}): Promise<void> {
+  const founderEmail = process.env.LANE_FOUNDER_EMAIL;
+  if (!founderEmail) {
+    console.log(
+      `[email] LANE_FOUNDER_EMAIL not set — skipping signup notification for ${params.email}`,
+    );
+    return;
+  }
+  const emailDomain = params.email.split("@")[1] ?? "unknown";
+  const { subject, html } = signupNotificationEmail({
+    email: params.email,
+    fullName: params.fullName,
+    orgName: params.orgName,
+    signedUpAt: params.signedUpAt,
+    emailDomain,
+  });
+  await sendEmail({
+    to: founderEmail,
+    subject,
+    html,
+    templateName: "signup_notification",
+  });
 }

@@ -375,3 +375,94 @@ export function memberRemovedEmail({
     </p>
   `);
 }
+
+// Spec §12.5 — sent to the auto-promoted admin when an orphaned workspace's
+// resolve-orphans cron promotes them to owner. Body matches the spec verbatim
+// ("The previous owner of {workspace_name} left Lane. You've been promoted
+// to owner because you were the longest-serving admin.") with personalization
+// added per Lane convention. E1 ships the template; E3 cron will consume it.
+//
+// Q-E1-4 lock: new templates use {subject, html} shape (existing 9 use string
+// return; refactor parking-lotted alongside Q-E1-3 plain-text fallback work).
+export function autoPromotedToOwnerEmail({
+  recipientName,
+  workspaceName,
+}: {
+  recipientName: string;
+  workspaceName: string;
+}): { subject: string; html: string } {
+  return {
+    subject: `You're now the owner of ${workspaceName}`,
+    html: layout(`
+      <p style="margin:0 0 20px 0;font-size:20px;font-weight:600;color:#ffffff;">You're now the workspace owner</p>
+      <p style="margin:0 0 20px 0;font-size:14px;color:#a1a1aa;line-height:1.6;">
+        Hi <strong style="color:#e4e4e7;">${recipientName}</strong> — the previous owner of <strong style="color:#e4e4e7;">${workspaceName}</strong> left Lane. You've been promoted to owner because you were the longest-serving admin.
+      </p>
+      <p style="margin:0 0 20px 0;font-size:14px;color:#a1a1aa;line-height:1.6;">
+        You now have full administrative control of this workspace, including the ability to manage members, transfer ownership, and access workspace settings.
+      </p>
+      ${button("Open workspace settings", `${APP_URL}/dashboard/settings/workspace`)}
+      <p style="margin:24px 0 0 0;font-size:13px;color:#71717a;line-height:1.6;">
+        If this was unexpected or you have questions, reply to this email.
+      </p>
+    `),
+  };
+}
+
+// Spec §4.8 line 533 + §5 line 578 — founder notification on every signup.
+// Spec is silent on subject + body wording (Q-E1-5 lock: copy chosen here).
+// Internal-only mail; minimal styling; clarity over polish. Founder reaches
+// out personally within 24 hours of each signup for the first 50 users per
+// Week 8 GTM plan.
+//
+// Q-E1-4 lock: {subject, html} shape (matches autoPromotedToOwnerEmail above).
+export function signupNotificationEmail({
+  email,
+  fullName,
+  orgName,
+  signedUpAt,
+  emailDomain,
+}: {
+  email: string;
+  fullName: string;
+  orgName: string;
+  signedUpAt: string;
+  emailDomain: string;
+}): { subject: string; html: string } {
+  return {
+    subject: `New Lane signup: ${email} (${orgName})`,
+    html: layout(`
+      <p style="margin:0 0 20px 0;font-size:20px;font-weight:600;color:#ffffff;">New Lane signup</p>
+      <p style="margin:0 0 24px 0;font-size:14px;color:#a1a1aa;line-height:1.6;">
+        A new user signed up for Lane.
+      </p>
+      <table cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse;margin-bottom:24px;">
+        <tr>
+          <td style="padding:8px 12px 8px 0;font-size:11px;color:#71717a;text-transform:uppercase;letter-spacing:0.06em;width:120px;vertical-align:top;">Email</td>
+          <td style="padding:8px 0;font-size:13px;color:#e4e4e7;">${email}</td>
+        </tr>
+        <tr>
+          <td style="padding:8px 12px 8px 0;font-size:11px;color:#71717a;text-transform:uppercase;letter-spacing:0.06em;vertical-align:top;">Full name</td>
+          <td style="padding:8px 0;font-size:13px;color:#e4e4e7;">${fullName}</td>
+        </tr>
+        <tr>
+          <td style="padding:8px 12px 8px 0;font-size:11px;color:#71717a;text-transform:uppercase;letter-spacing:0.06em;vertical-align:top;">Workspace</td>
+          <td style="padding:8px 0;font-size:13px;color:#e4e4e7;">${orgName}</td>
+        </tr>
+        <tr>
+          <td style="padding:8px 12px 8px 0;font-size:11px;color:#71717a;text-transform:uppercase;letter-spacing:0.06em;vertical-align:top;">Signed up at</td>
+          <td style="padding:8px 0;font-size:13px;color:#e4e4e7;">${signedUpAt}</td>
+        </tr>
+        <tr>
+          <td style="padding:8px 12px 8px 0;font-size:11px;color:#71717a;text-transform:uppercase;letter-spacing:0.06em;vertical-align:top;">Email domain</td>
+          <td style="padding:8px 0;font-size:13px;color:#e4e4e7;">${emailDomain}</td>
+        </tr>
+      </table>
+      <div style="background:#1c1c1f;border:1px solid #27272a;border-radius:8px;padding:12px 16px;">
+        <p style="margin:0;font-size:12px;color:#71717a;line-height:1.6;">
+          Reach out personally — first 50 users get 1:1 onboarding per Week 8 GTM.
+        </p>
+      </div>
+    `),
+  };
+}

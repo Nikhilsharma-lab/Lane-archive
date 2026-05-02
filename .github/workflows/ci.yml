@@ -284,6 +284,12 @@ jobs:
       DIRECT_DATABASE_URL: ${{ secrets.DIRECT_DATABASE_URL }}
       DATABASE_URL: ${{ secrets.DIRECT_DATABASE_URL }}
       ENABLE_TEST_EMAIL_CAPTURE: "true"
+      # E1 (2026-05-02): test-sentinel founder email so D5 State A's
+      # signup_notification capture assertion fires under CI. The value is
+      # a non-real address; sendEmail captures to sent_emails (per
+      # ENABLE_TEST_EMAIL_CAPTURE branch above) instead of routing to
+      # Resend, so the sentinel never resolves to an actual inbox.
+      LANE_FOUNDER_EMAIL: founder@e2e.lane.test
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6

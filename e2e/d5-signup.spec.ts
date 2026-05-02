@@ -35,6 +35,7 @@ import {
   cleanupTestUser,
   signIn,
 } from "./helpers/test-fixtures";
+import { waitForEmail } from "./helpers/email";
 
 function suffixedEmail(state: string): string {
   return `e2e-d5-${state}-${randomBytes(4).toString("hex")}@e2e.lane.test`;
@@ -87,6 +88,31 @@ test.describe("D5 — /signup spec compliance + recovery", () => {
       const eventData = ourAudit!.eventData as Record<string, unknown>;
       expect(eventData.email_domain).toBe("e2e.lane.test");
       expect(eventData.workspace_id).toBeDefined();
+
+      // E1: signup_notification email captured (gated on
+      // ENABLE_TEST_EMAIL_CAPTURE + LANE_FOUNDER_EMAIL — same pattern as
+      // d2-ownership test#3 for ownership_transferred capture).
+      // If LANE_FOUNDER_EMAIL is unset, the wrapper no-ops with a
+      // console.log on the dev server side; nothing to assert here.
+      const founderEmail = process.env.LANE_FOUNDER_EMAIL;
+      if (
+        process.env.ENABLE_TEST_EMAIL_CAPTURE !== "true" ||
+        !founderEmail
+      ) {
+        console.warn(
+          "[d5 State A] ENABLE_TEST_EMAIL_CAPTURE or LANE_FOUNDER_EMAIL not set. " +
+            "Skipping signup_notification email assertion. " +
+            "Local: add both to .env.local. CI: verify e2e job env block.",
+        );
+      } else {
+        const captured = await waitForEmail(founderEmail, { timeoutMs: 10000 });
+        expect(captured.template_name).toBe("signup_notification");
+        expect(captured.subject).toContain(email);
+        expect(captured.subject).toContain(orgName);
+        expect(captured.body_html).toContain(fullName);
+        expect(captured.body_html).toContain(email);
+        expect(captured.body_html).toContain(orgName);
+      }
     } finally {
       if (createdUserId) await cleanupTestUser(createdUserId);
     }

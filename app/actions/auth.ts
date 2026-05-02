@@ -6,6 +6,7 @@ import { eq } from "drizzle-orm";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { bootstrapOrganizationMembership } from "@/lib/bootstrap-access";
+import { sendSignupNotificationEmail } from "@/lib/email";
 import { db } from "@/db";
 import { workspaceMembers, auditLog } from "@/db/schema";
 
@@ -126,6 +127,17 @@ export async function signup(formData: FormData) {
       user_id: userId,
       email_domain: email.split("@")[1] ?? "unknown",
     },
+  });
+
+  // Spec §4.8 / §5 — founder notification on every signup. Fire-and-forget
+  // (`void`) so a slow/failed Resend call never blocks the user's redirect
+  // to /dashboard. Wrapper no-ops if LANE_FOUNDER_EMAIL is unset (e.g., CI).
+  // Q-E1-1 lock: env-var-driven recipient; no fallback to EMAIL_FROM.
+  void sendSignupNotificationEmail({
+    email,
+    fullName,
+    orgName,
+    signedUpAt: new Date().toISOString(),
   });
 
   revalidatePath("/", "layout");
