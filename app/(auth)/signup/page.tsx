@@ -1,137 +1,50 @@
-"use client";
+import { createClient } from "@/lib/supabase/server";
+import { SignupForm } from "@/components/auth/signup-form";
 
-import { Suspense, useState } from "react";
-import Link from "next/link";
-import { useSearchParams } from "next/navigation";
-import { signup } from "@/app/actions/auth";
-import {
-  Card,
-  CardHeader,
-  CardTitle,
-  CardDescription,
-  CardContent,
-  CardFooter,
-} from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Alert, AlertDescription } from "@/components/ui/alert";
+// Spec §5 + §5.6 — self-signup with idempotent recovery pre-fill.
+// Server component reads searchParams + session metadata, passes pre-fill
+// values to client SignupForm. Mirrors `/invite/[token]/page.tsx` D4
+// pattern (server page, client form child).
+//
+// Recovery flow (§5.6): user signed up but bootstrap RPC failed → metadata
+// stash on auth.users.user_metadata persists pending_full_name +
+// pending_org_name → ensureBootstrapped detects missing membership →
+// redirects user to /signup?recovery=needs_setup → THIS PAGE reads the
+// stash from session and pre-fills the form, completing the spec §5.6
+// "self-healing" story (Stripe Connect / Auth0 first-login provisioning
+// pattern that spec cites).
 
-function SignupForm() {
-  const searchParams = useSearchParams();
-  const recoveryFlag = searchParams.get("recovery");
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+export default async function SignupPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ recovery?: string }>;
+}) {
+  const params = await searchParams;
+  const recovery = params.recovery === "needs_setup";
 
-  async function handleSubmit(formData: FormData) {
-    setLoading(true);
-    setError(null);
-    const result = await signup(formData);
-    if (result?.error) {
-      setError(result.error);
-      setLoading(false);
-    }
+  let prefillFullName = "";
+  let prefillOrgName = "";
+
+  if (recovery) {
+    const supabase = await createClient();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    // user_metadata is the Supabase Auth shape; the action stashes
+    // pending_full_name + pending_org_name (snake_case) at signup time.
+    // Defensive null fallbacks: if metadata is absent (rare), the form
+    // shows blank inputs and the standard recovery banner copy ("re-enter
+    // your details").
+    const metadata = (user?.user_metadata ?? {}) as Record<string, unknown>;
+    prefillFullName = (metadata.pending_full_name as string) ?? "";
+    prefillOrgName = (metadata.pending_org_name as string) ?? "";
   }
 
   return (
-    <div className="min-h-screen bg-background flex items-center justify-center p-4">
-      <Card className="w-full max-w-sm">
-        <CardHeader>
-          <CardTitle className="text-xl">Lane</CardTitle>
-          <CardDescription>Create your workspace</CardDescription>
-        </CardHeader>
-
-        <CardContent>
-          {recoveryFlag === "needs_setup" && (
-            <Alert className="mb-4">
-              <AlertDescription>
-                Your previous signup didn&apos;t complete. Please re-enter your details below to finish setting up your workspace.
-              </AlertDescription>
-            </Alert>
-          )}
-          <form action={handleSubmit} className="space-y-4">
-            <div className="space-y-1.5">
-              <Label htmlFor="fullName">Full name</Label>
-              <Input
-                id="fullName"
-                name="fullName"
-                type="text"
-                required
-                autoComplete="name"
-                placeholder="Nikhil Sharma"
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <Label htmlFor="orgName">Organization name</Label>
-              <Input
-                id="orgName"
-                name="orgName"
-                type="text"
-                required
-                placeholder="Acme Design Team"
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <Label htmlFor="email">Work email</Label>
-              <Input
-                id="email"
-                name="email"
-                type="email"
-                required
-                autoComplete="email"
-                placeholder="you@company.com"
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <Label htmlFor="password">Password</Label>
-              <Input
-                id="password"
-                name="password"
-                type="password"
-                required
-                autoComplete="new-password"
-                minLength={8}
-                placeholder="Min. 8 characters"
-              />
-            </div>
-
-            {error && (
-              <Alert variant="destructive">
-                <AlertDescription>{error}</AlertDescription>
-              </Alert>
-            )}
-
-            <Button
-              type="submit"
-              disabled={loading}
-              className="w-full"
-              size="lg"
-            >
-              {loading ? "Creating workspace\u2026" : "Create workspace"}
-            </Button>
-          </form>
-        </CardContent>
-
-        <CardFooter className="justify-center">
-          <p className="text-xs text-muted-foreground">
-            Already have an account?{" "}
-            <Link href="/login" className="text-foreground hover:text-primary transition-colors font-medium">
-              Sign in
-            </Link>
-          </p>
-        </CardFooter>
-      </Card>
-    </div>
-  );
-}
-
-export default function SignupPage() {
-  return (
-    <Suspense fallback={<div className="min-h-screen bg-background" />}>
-      <SignupForm />
-    </Suspense>
+    <SignupForm
+      recovery={recovery}
+      prefillFullName={prefillFullName}
+      prefillOrgName={prefillOrgName}
+    />
   );
 }

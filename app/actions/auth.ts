@@ -7,7 +7,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { bootstrapOrganizationMembership } from "@/lib/bootstrap-access";
 import { db } from "@/db";
-import { workspaceMembers } from "@/db/schema";
+import { workspaceMembers, auditLog } from "@/db/schema";
 
 export async function login(formData: FormData) {
   const supabase = await createClient();
@@ -31,7 +31,11 @@ export async function signup(formData: FormData) {
   const fullName = formData.get("fullName") as string;
   const orgName = formData.get("orgName") as string;
 
-  // Try to sign up
+  // Spec §5.5: workspace name length validation (Q-D5-4 lock).
+  if (orgName.length > 100) {
+    return { error: "Workspace name is too long." };
+  }
+
   // §5.6 partial_signup recovery: stash orgName + fullName in user_metadata
   // so ensureBootstrapped() can auto-recover if the user lands on /dashboard
   // with auth.users row but no workspace_members row (e.g., bootstrap failed
@@ -48,43 +52,45 @@ export async function signup(formData: FormData) {
     },
   });
 
-  let userId: string;
-
-  // Self-healing: existing auth user + missing/incomplete workspace.
-  // Signs them in and re-runs idempotent bootstrap. Common case is a
-  // user who started signup, abandoned mid-flow, then returned with
-  // the same email. The bootstrap RPC is idempotent (B1 verified),
-  // so re-calling it for an already-bootstrapped user is a safe no-op.
+  // Spec §5.5 + Q-D5-1 lock: email-already-registered → spec-compliant error
+  // with errorCode for page to render Sign in link. NO auto-recovery via
+  // signInWithPassword (the previous expedient conflated signup with sign-in
+  // semantics; spec is unambiguous: "[Sign in](/login)" is the prescribed UX).
+  // Two detection paths converge: error.message includes "already registered"
+  // OR signUp success with empty identities[] (Supabase ghost-user pattern).
   if (error) {
-    // "User already registered" — sign them in and create missing profile
-    if (error.message.toLowerCase().includes("already registered") || error.message.toLowerCase().includes("already been registered")) {
-      const { data: signInData, error: signInError } = await supabase.auth.signInWithPassword({ email, password });
-      if (signInError) return { error: "Account exists but wrong password. Try signing in instead." };
-      if (!signInData.user) return { error: "Could not sign in" };
-      userId = signInData.user.id;
-    } else {
-      return { error: error.message };
+    if (
+      error.message.toLowerCase().includes("already registered") ||
+      error.message.toLowerCase().includes("already been registered")
+    ) {
+      return {
+        error: "An account with this email already exists.",
+        errorCode: "email_already_registered" as const,
+      };
     }
-  } else {
-    if (!data.user) return { error: "Signup failed" };
-    if (data.user.identities?.length === 0) {
-      // Confirmed duplicate — sign in instead
-      const { data: signInData, error: signInError } = await supabase.auth.signInWithPassword({ email, password });
-      if (signInError) return { error: "Account exists. Try signing in with your existing password." };
-      if (!signInData.user) return { error: "Could not sign in" };
-      userId = signInData.user.id;
-    } else {
-      userId = data.user.id;
-      // Sign in explicitly to ensure session cookie is set
-      const { error: signInError } = await supabase.auth.signInWithPassword({ email, password });
-      if (signInError) return { error: signInError.message };
-    }
+    return { error: error.message };
   }
+
+  if (!data.user) return { error: "Signup failed" };
+  if (data.user.identities?.length === 0) {
+    return {
+      error: "An account with this email already exists.",
+      errorCode: "email_already_registered" as const,
+    };
+  }
+
+  const userId = data.user.id;
+
+  // Sign in explicitly to ensure session cookie is set on the just-created user.
+  // (NOT auto-recovery — this is normal signup flow establishing the session.)
+  const { error: signInError } = await supabase.auth.signInWithPassword({ email, password });
+  if (signInError) return { error: signInError.message };
 
   // bootstrap_organization_membership is idempotent — safe to call even if
   // profile already exists; the SQL function returns early in that case.
   const baseSlug = orgName.toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9-]/g, "");
   const slug = `${baseSlug}-${Math.random().toString(36).slice(2, 6)}`;
+  let bootstrapResult: { orgId: string; profileCreated: boolean };
   try {
     const result = await bootstrapOrganizationMembership({
       userId,
@@ -94,6 +100,7 @@ export async function signup(formData: FormData) {
       email,
     });
     if (!result) throw new Error("bootstrap_organization_membership returned no result");
+    bootstrapResult = result;
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     console.error("[signup] workspace bootstrap failed:", {
@@ -104,6 +111,22 @@ export async function signup(formData: FormData) {
     });
     return { error: "Something went wrong setting up your workspace. Please try again or contact support." };
   }
+
+  // Spec §5.7 audit event — Q-D5-2 lock with Lane single-event-per-call
+  // policy adjustment (parking-lot precedent from C2/C3/C4 + audit_log.workspace_id
+  // is NOT NULL so .attempted/.failed pre-workspace events can't fire).
+  // Single auth.signup.succeeded captures the durable signal; console.error
+  // rich-payload above covers failed-state observability.
+  await db.insert(auditLog).values({
+    workspaceId: bootstrapResult.orgId,
+    actorUserId: userId,
+    eventType: "auth.signup.succeeded",
+    eventData: {
+      workspace_id: bootstrapResult.orgId,
+      user_id: userId,
+      email_domain: email.split("@")[1] ?? "unknown",
+    },
+  });
 
   revalidatePath("/", "layout");
   redirect("/dashboard");

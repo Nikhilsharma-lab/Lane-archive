@@ -42,8 +42,20 @@ export async function middleware(request: NextRequest) {
       return NextResponse.redirect(new URL("/login", request.url));
     }
 
+    // Spec §5.6 recovery exception: /signup?recovery=needs_setup is the
+    // landing surface for authenticated users with no workspace_members
+    // row (bootstrap failed mid-signup, server crash, etc.). They ARE
+    // signed in but MUST be allowed onto /signup to complete recovery —
+    // pre-D5 middleware redirected them unconditionally to /dashboard,
+    // creating a redirect loop with the dashboard layout's ensureBootstrapped
+    // bounce-back. Caught at D5 Commit 1 smoke.
+    const isSignupRecovery =
+      request.nextUrl.pathname === "/signup" &&
+      request.nextUrl.searchParams.get("recovery") === "needs_setup";
+
     if (
       user &&
+      !isSignupRecovery &&
       (request.nextUrl.pathname === "/login" ||
         request.nextUrl.pathname === "/signup")
     ) {
