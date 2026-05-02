@@ -1,69 +1,33 @@
-// Runs once per test session before any test file. Creates a small
-// roster of test users via Supabase admin API on lane dev.
+// Two-tier fixture model (locked at Phase D close, productionized at
+// D-Playwright Commit 1):
+//   - pg-tap tier: test-seed.sql FK-stub fixtures (UUID-stable, no
+//     GoTrue, public-schema-only). Used by SQL-level test assertions.
+//     These rows live in auth.users with bare (id, email) and null
+//     GoTrue invariants — invisible to admin.listUsers/getUserById,
+//     but referenced by profiles/workspace_members FKs in test seeds.
+//   - Playwright tier: create-fresh-user-per-test pattern via
+//     e2e/helpers/test-fixtures.ts (real GoTrue users at fresh UUIDs,
+//     created via supabase.auth.admin.createUser, cleaned up afterEach
+//     + global-teardown blanket sweep of @e2e.lane.test domain).
 //
-// A2a scope: auth.users rows only. No storageState is written and no
-// browser is launched — A2a's smoke test runs unauthenticated. The
-// auth users exist so Phase D tests (signup verification, invite flows)
-// can use them once added.
+// global-setup.ts is intentionally minimal. Pre-D-Playwright versions
+// provisioned a session-shared `owner@e2e.lane.test` here; that
+// collided with test-seed's FK-stub at the same email (D2 PART 0
+// finding: GoTrue's admin.listUsers can't see FK-stubs, so the
+// idempotent delete-then-create dance silently became create-only,
+// triggering the auth.users.email unique-constraint violation).
 //
-// TODO(B1): Once lane dev has the Lane public schema applied
-// (drizzle-kit push, per ROADMAP parking lot), extend this to also
-// create profiles + organizations + workspace_members rows for each
-// test user. Until then, users exist in auth.users only and can
-// authenticate but cannot interact with Lane workflows that depend
-// on the public schema.
-//
-// TODO(A2b): When email capture lands, add storageState saving here
-// so authenticated test scenarios can resume sessions without going
-// through the login flow each time.
-
-import { createClient } from "@supabase/supabase-js";
-
-const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL!;
-const SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-
-// Email domain used to identify test users for cleanup. Must match
-// the domain check in global-teardown.ts.
-const TEST_EMAIL_DOMAIN = "@e2e.lane.test";
-
-const TEST_USERS = [
-  { email: `owner${TEST_EMAIL_DOMAIN}`, password: "test-password-1234", role: "owner" },
-];
+// Per-test user/workspace provisioning belongs in
+// e2e/helpers/test-fixtures.ts. global-setup stays as a hook for any
+// genuine session-shared setup if the need arises later (cross-test
+// state, browser warm-up, etc.).
 
 async function globalSetup() {
-  if (!SUPABASE_URL || !SERVICE_KEY) {
-    console.log(
-      "[globalSetup] env vars absent (SUPABASE_SERVICE_ROLE_KEY or NEXT_PUBLIC_SUPABASE_URL missing).\n" +
-        "Skipping test user creation. Expected in CI; locally, check .env.local.\n" +
-        "Tests that require authenticated fixtures will fail their own setup\n" +
-        "assertions when run in this state — that's correct behavior, not a bug."
-    );
-    return;
-  }
-
-  const supabase = createClient(SUPABASE_URL, SERVICE_KEY);
-
-  for (const user of TEST_USERS) {
-    // Idempotent: delete any pre-existing user with this email, then create fresh.
-    // Using listUsers + filter rather than getUserByEmail because the latter is
-    // not in the admin client at the time of writing.
-    const { data: existing } = await supabase.auth.admin.listUsers();
-    const found = existing?.users.find((u) => u.email === user.email);
-    if (found) {
-      await supabase.auth.admin.deleteUser(found.id);
-    }
-
-    const { error } = await supabase.auth.admin.createUser({
-      email: user.email,
-      password: user.password,
-      email_confirm: true,
-    });
-    if (error) {
-      throw new Error(`[setup] failed to create test user ${user.email}: ${error.message}`);
-    }
-  }
-
-  console.log(`[globalSetup] created ${TEST_USERS.length} test user(s)`);
+  // No-op today. The tiered model means session-shared user
+  // provisioning is the wrong layer for D-Playwright tests; per-test
+  // helpers handle it. Keeping this function as the wired-up hook so
+  // playwright.config.ts's globalSetup reference still resolves and
+  // future cross-test setup can land here without re-wiring.
 }
 
 export default globalSetup;

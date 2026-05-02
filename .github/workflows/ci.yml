@@ -272,6 +272,18 @@ jobs:
     name: Playwright E2E
     runs-on: ubuntu-latest
     needs: build
+    # D-Playwright Commit 1 (2026-05-02): real Lane Dev creds for fresh-user
+    # test fixtures (admin.createUser + Drizzle inserts + browser sign-in).
+    # Workflow-level dummy env vars (top of file) are overridden here for the
+    # e2e job specifically. ENABLE_TEST_EMAIL_CAPTURE routes sendEmail() to
+    # the sent_emails capture table so D2's both-emails assertion can fire.
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      DIRECT_DATABASE_URL: ${{ secrets.DIRECT_DATABASE_URL }}
+      DATABASE_URL: ${{ secrets.DIRECT_DATABASE_URL }}
+      ENABLE_TEST_EMAIL_CAPTURE: "true"
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
