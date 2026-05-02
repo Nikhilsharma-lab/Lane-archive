@@ -447,6 +447,30 @@ composition. Sibling to "Test-fixture sign-in-ability awareness"
 above — that rule covers a specific known gotcha; this rule covers
 the general re-verify discipline.
 
+**Run `npm run build` before pushing UI-touching commits.** Lane's
+pre-push verification chain runs `npx tsc --noEmit`, `npm test`, and
+`npm run lint`. None of those exercise Next.js's build-time ESLint
+configuration, which promotes specific React/Next-specific rules
+(notably `react/no-unescaped-entities`) from warnings to errors.
+`npm run lint` reports them as warnings; CI's `next build` step fails
+hard.
+
+Required pattern: any commit that touches a `.tsx` file in `app/` or
+`components/` adds `npm run build` to the local pre-push checks. The
+build runs in 30-60s with caching; the cost is small, the catch is
+real. Skip only for commits that touch zero `.tsx` files (pure docs,
+pure schema, pure tests).
+
+Codified after D3 Commit 1 (`ec84bf6`) shipped two
+`react/no-unescaped-entities` errors in `leave-workspace.tsx` (lines
+41 and 78) that local lint reported as warnings. CI caught it at the
+`next build` step; fix-forward (`83a78ca`) shipped 2-line apostrophe
+escapes (`'` → `&apos;`). Pattern is the fourth instance of "local
+verification step is a subset of CI verification" surfaced across
+the C+D arcs (test-fixture sign-in-ability, URL-drift grep,
+structural-role gating, lint-vs-build). The pattern is consistent
+enough to formalize.
+
 ## Pre-push CI status check
 
 Before `git push origin main`, verify the latest CI run on main is

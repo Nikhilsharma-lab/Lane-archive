@@ -7,6 +7,69 @@ All notable changes are documented here. Update this file with every PR before m
 
 ---
 
+## 2026-05-01 — D3 ships (`/settings/profile` + leave workspace) + 1 new WORKING-RULES sub-bullet
+
+D3 closes with `/settings/profile` fully wired to leave-workspace per `user-flows-spec.md` §10. Two substantive code commits + one fix-forward + this docs sync. 8 files changed across the arc (154 insertions, 83 deletions).
+
+### Shipped — D3 (`/settings/profile` + leave workspace)
+
+- **Commit 1 — rename + LeaveWorkspace UI (`ec84bf6`).** 7 files, +142/-7. Directory rename `app/(settings)/settings/account/` → `/profile/` via `git mv` (tracked as R, 68% similarity). 5 internal URL sites updated to match (sidebar, user-menu, root redirect, plan non-admin redirect, settings.ts revalidatePath). The Q-Edit2-scope expansion at PART 0 Step 0a grew the URL-update scope from 1 file (sidebar only) to 5 files after `grep -rn "/settings/account"` surfaced 4 additional internal references that would have shipped as 404s — exactly the recon-debt class the discipline-check rule was designed to catch. New `components/settings/leave-workspace.tsx` (110 lines) implements spec §10.4 modal body verbatim with §10.5 owner-blocked branch (inline message + Transfer ownership link in lieu of leave button). Single modal pattern + Cancel/Confirm — no checkbox, no typed-name (Q-D3-2 lock — leave-workspace is reversible, body text serves comprehension; mirrors D2's ownership-transfer.tsx structure but lighter). Wires to C4 `leaveWorkspace` action which redirects to `/signup` on success. Page extension at the renamed `profile/page.tsx` adds workspace name query + Workspace membership Card. Pre-edit catch: prompt's pseudocode `await isStructuralOwner(profile.id, profile.orgId)` would have failed tsc — actual signature takes `WorkspaceRole | null`; used correct `getStructuralRole` + `isStructuralOwner` two-step pattern.
+
+- **Fix-forward — `react/no-unescaped-entities` apostrophe escapes (`83a78ca`).** 1 file, +2/-2. D3 Commit 1 shipped with two unescaped apostrophes (`leave-workspace.tsx:41` "You're", `:78` "You'll") that local `npm run lint` reported as warnings but Next.js's build-time ESLint promoted to errors, breaking CI. Fix replaces both with `&apos;` — no semantic change. CI rerun on the fix-forward also encountered a transient `curl 503` from the PGDG public mirror on the pg-tap setup step (unrelated to code); rerun-failed-only via `gh run rerun --failed` produced a clean green. Methodology gap codified in this commit's WORKING-RULES sub-bullet.
+
+- **Commit 2 — legacy `leaveOrg` deletion (`aeb9724`).** 2 files, +12/-76. Removes the legacy `leaveOrg` action and its DangerZone "Leave workspace" Card. Replacement (C4 `leaveWorkspace` at `/settings/profile` via D3 Commit 1) is spec-correct on three points where `leaveOrg` was wrong: (1) soft-delete via `profiles.left_at` (spec §10.3) — `leaveOrg` hard-deleted the profiles row, breaking historical attribution on Requests, comments, and decision-log entries the user authored; (2) structural ownership gate via `getStructuralRole` / `isStructuralOwner` — `leaveOrg` gated on `profile.role === "admin"` (functional role), wrong permission model post-workspace-members migration; (3) stays authenticated on success — `leaveOrg` called `supabase.auth.signOut` + `redirect("/login")`, conflating leaving a workspace with leaving Lane. Recon: `grep -rn "leaveOrg"` returned 2 sites (definition + import); test/ grep clean. No unexpected callers, no test references. Same recon-debt class as D1 Commit 2's stale `removeMember` import — the Action-import freshness working rule (D2 Commit 4 sub-bullet) caught it at D3 PART 0.
+
+- **Commit 3 (this commit) — docs sync.** 4 files: this CHANGELOG entry, ROADMAP D3 marked shipped + 4 parking-lot adds + count 112 → 116, WORKING-RULES new sub-bullet 10, CLAUDE.md Part 16 D3 entry + headers bumped.
+
+### Spec drifts documented
+
+- **§10.4 step 3:** spec calls for a bespoke `/left-workspace` landing screen after leave-success with two CTAs ("Sign up for new workspace" / "Sign out"). Lane redirects to `/signup` per C4's existing parking-lot decision (Q-D3-4 lock). Drift accepted as v1; bespoke landing parking-lotted (matches §9.4/§9.7 D2 drift pattern).
+
+### URL rename
+
+- `/settings/account` → `/settings/profile` aligning Lane to spec §10.1's canonical URL. 5 internal sites updated in the same commit (sidebar, user-menu, root redirect, plan non-admin redirect, settings.ts revalidatePath). External link grep at PART 1b pre-flight confirmed no email-template, marketing, or external-doc references — rename was safe.
+
+### Discipline canon ratchet
+
+D3 surfaced one new finding worth codifying. Pre-edit composition discipline section ratchets **9 → 10 sub-bullets** (top-level rule + 10 sub-bullets + Pre-push CI standalone = **12 codified rules** total, up from 11).
+
+- **Run `npm run build` before pushing UI-touching commits** — codified after D3 Commit 1's CI build failure on `react/no-unescaped-entities` errors that local `npm run lint` reported as warnings. Next.js's build-time ESLint config promotes specific React/Next-specific rules from warnings to errors. Lane's pre-push chain (`tsc + test + lint`) doesn't catch this; `npm run build` does. Required pattern: any commit touching a `.tsx` file in `app/` or `components/` adds `npm run build` to local pre-push checks (~30-60s with caching). Fourth instance of "local verification step is a subset of CI verification" pattern across C+D arcs (test-fixture sign-in-ability, URL-drift grep, structural-role gating, lint-vs-build) — consistent enough to formalize.
+
+Empirical case for the canon now spans **9+ recon-debt class catches** across the C+D arcs. Each arc surfaces 1+ "recon captured the data but didn't flag the gotcha" finding; each becomes a sub-rule that catches that class going forward.
+
+### CI gating chain (recovered cleanly under transient infrastructure failure)
+
+| Stage | HEAD | Result |
+|---|---|---|
+| Pre-push #16 (initial Commit 2) | `ec84bf6` (D3 C1) | **FAIL** — `react/no-unescaped-entities` at `leave-workspace.tsx:41,78` |
+| Fix-forward push | `83a78ca` | First run: pg-tap 503 from PGDG mirror; **rerun: SUCCESS** (6/7 jobs always green; build job confirmed apostrophe fix worked) |
+| Pre-push #17 (Commit 2) | `83a78ca` | **SUCCESS** — gate satisfied |
+| Post-push (Commit 2) | `aeb9724` | **SUCCESS** |
+
+The transient PGDG mirror flake at the fix-forward stage was the right opportunity to validate the rerun-failed-only discipline. Gate held; no push-anyway.
+
+### Files (D3 arc total)
+
+- `app/(settings)/settings/profile/page.tsx` (renamed from `/account`, extended with Workspace membership Card)
+- `app/(settings)/settings/page.tsx` (root redirect target updated)
+- `app/(settings)/settings/plan/page.tsx` (non-admin redirect target updated)
+- `app/actions/settings.ts` (legacy `leaveOrg` removed; revalidatePath URL updated)
+- `components/settings/danger-zone.tsx` (Leave workspace Card removed, `leaveOrg` import removed)
+- `components/settings/leave-workspace.tsx` (NEW)
+- `components/settings/settings-sidebar.tsx` (URL update)
+- `components/settings/user-menu.tsx` (URL update)
+
+8 files across 2 substantive commits + 1 fix-forward + 4 docs files in this docs commit. tsc clean, 183/183 unit tests, lint baseline unchanged (28 warnings, all pre-existing `@/db` RLS-gap), `npm run build` clean.
+
+### Refs
+
+- Commits: `ec84bf6`, `83a78ca`, `aeb9724`, `[this commit]`
+- Spec: `user-flows-spec.md` §10 (member self-leave flow)
+- Working rules: `WORKING-RULES.md` Pre-edit composition discipline section, sub-bullet 10
+- Roadmap: `DOCS BIG/docs/ROADMAP.md` D3 entry + 4 parking-lot adds
+
+---
+
 ## 2026-05-01 — D2 ships (workspace ownership transfer) + 3 new WORKING-RULES sub-bullets
 
 D2 closes with `/settings/workspace` fully wired to ownership transfer per `user-flows-spec.md` §9. Three substantive code commits + this docs sync. 11 files changed across the arc (522 insertions, 13 deletions).
