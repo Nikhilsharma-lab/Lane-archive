@@ -41,7 +41,16 @@ export default async function InvitePage({
   const invite = await getInviteContext(token);
   if (!invite) notFound();
 
-  const isExpired = new Date() > invite.expiresAt;
+  // getInviteContext returns expiresAt as a string (postgres-js text
+  // representation of timestamptz from the SQL function), despite the
+  // TypeScript type declaring `Date`. Comparing `new Date() > string`
+  // coerces the string to NaN, making the check always false.
+  // Wrapping in `new Date(...)` coerces the string to a Date for a
+  // valid numeric comparison. Caught by D-Playwright Commit 2 Path D
+  // smoke (latent production bug — expired branch never fired in any
+  // environment until programmatic smoke deliberately constructed an
+  // expired invite). Working Rule 10 empirical case (7th+ instance).
+  const isExpired = new Date() > new Date(invite.expiresAt);
   const isAccepted = !!invite.acceptedAt;
 
   // Read session to pre-detect sub-paths B + C. Page is in (auth) route
