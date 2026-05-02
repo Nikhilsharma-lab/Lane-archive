@@ -7,6 +7,91 @@ All notable changes are documented here. Update this file with every PR before m
 
 ---
 
+## 2026-05-02 — D4 ships (`/invite/[token]` page-level pre-detection)
+
+D4 closes with `/invite/[token]` fully wired to spec §7 acceptance flow. One substantive code commit + this docs sync — **smaller arc than D2/D3** because PART 0 recon caught that C2 already shipped most of D4's infrastructure (`acceptInvite` action, `InviteSignupForm` component, `/invite/[token]` route, `invites` schema). Without recon, D4 might have been composed as a from-scratch build duplicating existing infrastructure.
+
+### Shipped — D4 (`/invite/[token]` acceptance pre-detection)
+
+- **Commit 1 — page-level pre-detection (`2d0eb18`).** 4 files, +225/-4. Page server component now reads `supabase.auth.getUser()` and branches to one of 5 modes: `accepted | expired | mismatch | blocked | signup`. Two new components handle the new branches:
+  - `InviteBlockedExistingAccount` (NEW, server, 72 lines) — renders spec §7.3 body verbatim with three resolution options for Philosophy A constraint (one email = one workspace)
+  - `InviteEmailMismatch` (NEW, client, 76 lines) — renders spec §7.4 body verbatim with sign-out CTA wired to `supabase.auth.signOut()` + `router.refresh()`
+  - `InviteSignupForm` extended: email Input now `readOnly` per §7.2 step 2 + helper text "Email is locked to the invited address."
+  - Page extension at `app/(auth)/invite/[token]/page.tsx`: 5-mode resolution logic, defensive existing-workspace-name lookup with fallback ("another workspace" if profile missing for partial-signup recovery state)
+
+  The action layer's reactive existing-account detection (`auth.signUp` "already registered" error message + ghost-user `identities[]=0`) stays as defense-in-depth. Page-level proactive detection is a UX correctness improvement, not a security uplift.
+
+- **Commit 2 — docs sync (this commit).** 3 files: this CHANGELOG entry, ROADMAP D4 marked shipped + 3 parking-lot adds + 1 resolution-in-place + D-Playwright arc scope revised + count 116 → 118, CLAUDE.md Part 16 D4 entry + headers bumped.
+
+### Major recon finding — 10th+ recon-debt class catch
+
+D4 PART 0 surfaced that **C2 already shipped most of D4's infrastructure**: `acceptInvite(token, formData)` at [app/actions/invites.ts:130](app/actions/invites.ts:130) (with sub-path A + B + C handling at action layer), `acceptInviteMembership` RPC, `getInviteContext` helper, `BLOCK_ERROR_COPY` constant, `InviteSignupForm` component, `/invite/[token]` route, `invites` schema with all spec fields. D4 reduced to closing 3 spec-compliance gaps at the page level (Sub-paths B + C pre-detection + email readOnly) + 2 new components.
+
+The original D-arc scope estimated D4 at ~3.5 hours. Actual work was ~1 hour. The recon's catch saved ~2.5 hours of duplicate-effort.
+
+This is empirically the **10th+ recon-debt class catch** across the C+D arcs. Each catch is a "recon captured the data but didn't flag the gotcha until structured discipline applied" pattern. The canon's empirical case continues to grow with each arc.
+
+### Methodology shift — first arc to use programmatic smoke
+
+D4 is the first arc to use **programmatic smoke** (Playwright + admin API + Drizzle) instead of manual browser click-through. All 4 spec-defined paths smoked end-to-end via the integration pattern:
+
+```
+admin.createUser (real user, known password)
+  → Drizzle insert (profile + workspace_members + invite minimal rows)
+  → Playwright headless drive (login + navigate + assert spec markers)
+  → page.screenshot for visual record
+  → cleanup in finally (delete invites + profiles + admin.deleteUser)
+```
+
+**Runtime: ~25 seconds per smoke against real Lane Dev.** Sub-second per assertion after Chromium boot. Two paths automated end-to-end (B existing-user blocked, C email mismatch); two smoked manually (A new-user signup, D expired). The automated paths covered the load-bearing new logic.
+
+Throwaway scripts (`scripts/_d4-smoke-path-{b,c}.ts`) were deleted post-validation. The pattern lives as institutional knowledge in this CHANGELOG entry + Part 16 + ROADMAP until D-Playwright arc productionizes it.
+
+**One data point.** If D5 also uses successfully, codify as a Working Rule update to Rule 9 ("Manual smoke prerequisite verification" → "Programmatic smoke preferred when feasible, manual fallback"). Two data points justify codification; one is preliminary.
+
+### D2's Path-B-direct-SQL fixture promotion item — RESOLVED as obsolete
+
+The D2 close parking-lot included a ~50-line direct-SQL design for fixture promotion: UPDATE `auth.users` (encrypted_password via `crypt()`, email_confirmed_at, aud, role, instance_id, raw_app_meta_data) + INSERT `auth.identities` to satisfy GoTrue invariants while preserving fixture UUIDs. The reasoning was that test-seed.sql FK-stub rows couldn't be promoted via the admin API.
+
+**That's not needed anymore.** D4's create-fresh-user-per-test pattern is simpler: don't preserve UUIDs, just create fresh users per test. Two-tier fixture model now: test-seed.sql FK-stubs stay for pg-tap (no GoTrue auth needed at SQL level); create-fresh-user-per-test for Playwright (real GoTrue users via admin.createUser).
+
+D-Playwright arc scope reduced **~50%** (was 3-4 hours, now 1.5-2 hours) given the validated prior art. Productionize a working pattern instead of designing from scratch.
+
+### Spec drift documented
+
+- **§7.1 URL form:** spec calls for `/invite/accept?token={token}` (query-param), Lane uses `/invite/[token]` (path-param). **Drift is principled, not incidental.** Path-param is the structurally cleaner Next.js convention (App Router treats `[token]` as a first-class path segment with prefetch + cache optimization; query-param routing requires `useSearchParams` or `searchParams` prop indirection). This is the **first time Lane has taken an explicit "drift is the better pattern" position** rather than rubber-stamping spec-canonical (§9.4, §9.7, §10.4 D2/D3 drifts were "spec is canonical, accept v1 deviation"; this one says Lane's choice has measurable architectural advantage).
+
+### Discipline canon
+
+**Canon stays at 12 rules.** Programmatic-smoke pattern is one data point; codification at next arc close after second data point at D5.
+
+**Working Rule 10 first explicit application.** `npm run build` ran at composition time. New components used preemptive `&apos;` and `&rsquo;` escapes (D3's lesson absorbed at composition). Build catch validated as effective but didn't need to fire — the discipline prevented the conditions.
+
+Three patterns flagged for fourth-instance codification trigger:
+- **Spec section drift in PART 0 prompts** — third instance (C3 §10/§9, D3 references, D4 §6/§7 — prompt said "spec §6 governs" but §6 is invite CREATION; §7 is invite ACCEPTANCE). At fourth instance, codify as Working Rule sub-bullet.
+- **Destructive-rename verify-link-surface** — third instance tracked from D3 close.
+- **Programmatic smoke as default** — one instance, needs second data point at D5.
+
+Empirical case for the canon: **10+ recon-debt class catches** across the C+D arcs.
+
+### Files (D4 arc total)
+
+- `app/(auth)/invite/[token]/page.tsx` (extended +76/-4)
+- `components/team/invite-signup-form.tsx` (+5 lines, readOnly)
+- `components/team/invite-blocked-existing-account.tsx` (NEW, 72 lines)
+- `components/team/invite-email-mismatch.tsx` (NEW, 76 lines)
+
+4 files across 1 substantive commit + 3 docs files in this docs commit. tsc clean, 183/183 unit tests, lint baseline +1 (29 — same `@/db` RLS-gap class as existing 28; not a new warning class), `npm run build` clean.
+
+### Refs
+
+- Commits: `2d0eb18`, `[this commit]`
+- Spec: `user-flows-spec.md` §7 (invite acceptance — designer flow), §8 (PM flow inherits §7)
+- Working rules: `WORKING-RULES.md` Pre-edit composition discipline (no new sub-bullet this commit; programmatic-smoke parking-lotted)
+- Roadmap: `DOCS BIG/docs/ROADMAP.md` D4 entry, D-Playwright arc scope revision, D2 Path-B item resolved-in-place, 3 new parking-lot adds
+
+---
+
 ## 2026-05-01 — D3 ships (`/settings/profile` + leave workspace) + 1 new WORKING-RULES sub-bullet
 
 D3 closes with `/settings/profile` fully wired to leave-workspace per `user-flows-spec.md` §10. Two substantive code commits + one fix-forward + this docs sync. 8 files changed across the arc (154 insertions, 83 deletions).
