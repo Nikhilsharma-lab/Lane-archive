@@ -31,6 +31,48 @@ These rules were developed across the April 14-16, 2026 sessions. They exist bec
   - Count-based verification can false-positive when a column name
     appears on multiple tables or pre-exists on the target. Use
     `(table_name, column_name)` pair matching, not `IN (list)` counts.
+- **Print runtime types when verifying production code paths under
+  programmatic smoke.** The TypeScript type system silently lies when
+  the runtime returns a different shape than declared. Common drift
+  sources:
+  - `timestamptz` columns return strings via postgres-js (TypeScript
+    types declare `Date`); comparisons like `new Date() > columnValue`
+    silently coerce the string to NaN, making the branch always
+    fall-through.
+  - `redirect()` throws `NEXT_REDIRECT` but is typed as `void`; action
+    wrappers' catch-blocks can swallow the throw and produce
+    "succeeds-but-doesn't-redirect" silent bugs.
+  - JSONB metadata reads return string-encoded values that look like
+    objects in TypeScript types but require `JSON.parse` at runtime.
+  - UUID columns return strings even when typed as branded types or
+    `Uuid`; admin SDK calls like `auth.admin.getUserById(uuid)` reject
+    string-typed UUIDs that pass tsc.
+
+  The pattern hides specifically because the type system gives false
+  confidence; only `console.log(typeof x)` on actual runtime values
+  exposes it. When verifying a code path under programmatic smoke,
+  print runtime types of any value that crosses a system boundary
+  (DB read, framework return, third-party SDK).
+
+  Three independent instances during D-arc verification triggered
+  codification:
+  - D5 `ensureBootstrapped` metadata read — `user.user_metadata
+    .pending_org_name` typed as `unknown`; runtime returned a string
+    but the discrepancy only surfaced via runtime-type print after a
+    misbehavior trace.
+  - D4 `acceptInvite` redirect throw-vs-return — `redirect()` typed
+    as `void`; throws `NEXT_REDIRECT` at runtime. Action's catch block
+    accidentally swallowed the redirect until empirical trace surfaced
+    the throw.
+  - D-Playwright `getInviteContext` Date/string — `expiresAt` typed as
+    `Date`; runtime returns string from postgres-js text representation
+    of timestamptz. Production comparison `new Date() >
+    invite.expiresAt` silently coerced the string to NaN, making the
+    expired branch always fall through. 5+-day-latent production bug
+    caught by deliberately constructed expired-invite smoke.
+
+  Rule established 2026-05-02 (D-Playwright Commit 3) after the third
+  independent instance.
 
 ### Blocker-gated cleanup before spine work
 
@@ -301,6 +343,49 @@ references via the old action. Caught in D1 PART 1a recon. Cost:
 ~2 min grep per new action layer. Saves: silent wiring bugs that
 only manifest when a downstream feature finally uses the new action.
 
+**Recon-finding-of-already-shipped-infrastructure.** Recon explicitly
+inventories what existing earlier-phase work already provides toward
+this arc's surface before estimating arc effort. Many arcs that look
+from-scratch are actually "close spec-compliance gaps in already-shipped
+surfaces." Estimating arc effort without this inventory consistently
+overestimates by 50-200% — the wasted-effort risk is composing a
+duplicate build that re-ships infrastructure already in main.
+
+Required pattern: PART 0 recon includes a grep + file-tree pass for
+"what existing earlier-phase work already provides toward this arc's
+surface" alongside the usual "what does this arc need to build?"
+question. The inventory specifically looks for: action-layer functions
+named for the surface, components named for the surface, route paths
+matching the surface URL, schema/migration coverage of the surface's
+tables. If any of these turn up substantial prior implementation,
+re-estimate before composing.
+
+Codified after three independent instances:
+- D4: C2 already shipped most of D4's infrastructure (`acceptInvite`
+  action, `InviteSignupForm` component, `/invite/[token]` route,
+  `invites` schema). D4 reduced from "from-scratch build" estimate to
+  "close 3 spec-compliance gaps at the page level." Without recon,
+  ~6+ hour wasted-effort risk.
+- D5: C1 already shipped most of D5's surface (`signup()` action,
+  `ensureBootstrapped`, `/signup` route, recovery banner). D5 reduced
+  from "from-scratch /signup build" to "close 3 spec-compliance gaps +
+  complete recovery story + fix latent bug."
+- D-Playwright: A2a/A2b already shipped most of the e2e infrastructure
+  (`playwright.config.ts`, smoke harness, email-capture pattern, CI
+  e2e job scaffold). D-Playwright arc reduced from 3-4h "build harness
+  + tests" to 1.5-2h "compose tests on validated harness."
+
+Each instance had the same shape: arc estimate based on "this is new
+surface" framing; PART 0 grep surfaced existing infrastructure that
+brought the actual scope to a fraction of the estimate. The discipline
+costs ~5-10 min per arc; the catch saves multi-hour rebuilds. Sibling
+to "Action-import freshness recon" above — that rule covers stale
+imports of legacy actions; this rule covers wholesale prior
+implementation of the arc's surface.
+
+Rule established 2026-05-02 (D-Playwright Commit 3) after the third
+independent instance.
+
 **Route-group revalidatePath verification.** When introducing the
 first `revalidatePath()` call in a server action, verify the path
 corresponds to an actual rendered route by checking the file tree —
@@ -482,6 +567,39 @@ sign-in-able); this rule covers what programmatic-smoke CAN do
 (create fresh users that ARE sign-in-able + Drizzle-insert
 supporting rows + Playwright drive against real dev server).
 
+Re-sharpened (D-Playwright Commit 3, 2026-05-02): three latent
+production bugs caught by programmatic smoke across the D-arc, each
+in a code path that was unreachable under normal usage and therefore
+invisible to manual smoke or local lint+test+build:
+
+- **D5 State C** caught a latent C1 middleware redirect-loop bug
+  (5 days latent, production-hidden by an unreachable-state
+  precondition: `ensureBootstrapped` only returns
+  `needs_workspace_setup` when no metadata stash exists, which never
+  happens for any real successful signup).
+- **D-Playwright Commit 2 Path D** caught a latent invite-expiry
+  comparison bug at `app/(auth)/invite/[token]/page.tsx`. Production
+  code did `new Date() > invite.expiresAt` against a string-typed
+  `expiresAt`; the `>` coerced the string to NaN, making the expired
+  branch always fall through. 5+ days latent since C2 ship — the
+  expired branch had never fired in any environment because no real
+  user organically encountered it.
+- **D-Playwright Commit 1 Path α** caught a latent
+  test-seed-vs-GoTrue mismatch (`admin.listUsers` cannot see FK-stub
+  rows from `supabase/test-seed.sql`; `admin.createUser` then hit
+  `auth.users.email` unique constraint). Latent because no path tried
+  to look them up via admin API until `e2e/global-setup.ts`
+  attempted to provision `TEST_USERS` against the FK-stubs.
+
+Three latent bugs caught across two arcs (D5 + D-Playwright)
+demonstrate that programmatic verification catches a class of bugs
+that exist in unreachable code paths normal usage doesn't exercise.
+Manual smoke cannot construct unreachable production states (no real
+user organically writes the precondition); programmatic smoke can.
+Empirical case for the canon: programmatic smoke is now the preferred
+default for any spec arc where fixtures permit, with manual smoke
+retained as fallback for cases programmatic doesn't yet cover.
+
 **Run `npm run build` before pushing UI-touching commits.** Lane's
 pre-push verification chain runs `npx tsc --noEmit`, `npm test`, and
 `npm run lint`. None of those exercise Next.js's build-time ESLint
@@ -505,6 +623,52 @@ verification step is a subset of CI verification" surfaced across
 the C+D arcs (test-fixture sign-in-ability, URL-drift grep,
 structural-role gating, lint-vs-build). The pattern is consistent
 enough to formalize.
+
+**Re-run full verification after any code edit between local-pass and
+push.** Late-edit regressions are caught at CI but not at pre-push if
+the local verification was run before the edit. Even when the edit
+seems orthogonal — adding a test mock, fixing an unrelated lint
+warning, tweaking a comment, bumping a timeout — re-running the full
+chain (`npm test`, `npm run lint`, plus `npm run build` if any `.tsx`
+touched) after the change costs less than the round-trip through CI
+red.
+
+Required pattern: when any edit lands between the last-passing
+verification run and `git push`, treat the prior verification as
+stale. Re-run the full pre-push chain before pushing. The cost is
+30-90 seconds; the catch is the difference between green CI on first
+push and a fix-forward commit.
+
+This rule generalizes Working Rule 10 (build before push for
+UI-touching commits) to all commits where edits land between
+verification and push, including non-UI commits and edits that
+"feel" orthogonal to the code paths under test.
+
+Codified after three independent instances:
+- **D3 apostrophe escapes (`83a78ca`)**: Commit 1's lint passed
+  before the apostrophe-bearing edit; build failed after. Although
+  the proximate fix was Rule 10 (lint-vs-build), the deeper pattern
+  was "edit landed between verification and push without re-run."
+- **D5 auth-signup test mock orphan (`7a5f6a4`)**: Commit 1
+  (`6eab370`) ran `npm test` BEFORE adding the audit_log insert.
+  Tests passed pre-edit. After the late edit, the `auditLog` mock
+  was missing the export and Tests 3+4 still asserted the removed
+  auto-recovery flow. CI caught it; pre-push didn't, because pre-push
+  was run pre-edit.
+- **D-Playwright Commit 1 D1 timing (`bf04ea3`)**: Commit 1
+  (`3c7c3c8`) local D1 happy-remove passed at 5s timeout. Same class
+  in a different shape: a late assumption (local timing applies in
+  CI) replaced a verified one (CI is ~2.5x slower than local). CI
+  ran 5s timed out; fix-forward bumped timeout to 15s.
+
+Sibling to Working Rule 10. Where Rule 10 says "build before push
+for UI-touching commits," this rule says "re-run the entire chain
+after any edit between verification and push" — a generalization
+that covers Rule 10 plus non-UI edits and assumption-vs-verification
+gaps.
+
+Rule established 2026-05-02 (D-Playwright Commit 3) after the third
+independent instance.
 
 ## Pre-push CI status check
 

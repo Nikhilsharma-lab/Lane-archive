@@ -7,6 +7,107 @@ All notable changes are documented here. Update this file with every PR before m
 
 ---
 
+## 2026-05-02 — D-Playwright infrastructure ships + Phase D + D-Playwright FULLY COMPLETE + canon ratchet 13 → 16
+
+D-Playwright closes the D-arc by productionizing the validated programmatic-smoke pattern (D4 first data point, D5 second) into durable e2e/*.spec.ts files. **Phase D + D-Playwright FULLY COMPLETE** at this commit. 4 substantive code commits + this docs sync. Three latent production bugs caught by programmatic smoke during the arc — bugs that existed in unreachable code paths normal usage doesn't exercise. Discipline canon ratcheted 13 → 16 sub-bullets / top-level rules: 3 new codifications + Rule 9 empirical-case strengthening.
+
+### Shipped — D-Playwright (e2e harness productionized)
+
+- **Commit 1 (`3c7c3c8`).** Shared helpers + D1+D2 specs + global-setup cleanup + CI env wiring. New `e2e/helpers/test-fixtures.ts` (301 lines): `createSupabaseAdmin`, `createTestUser`, `createTestWorkspace`, `createTestInvite`, `signIn`, `cleanupTestUser`, `cleanupTestWorkspace`. Every test user uses `@e2e.lane.test` domain for global-teardown sweep. New `e2e/d1-members.spec.ts` (3 tests, closes D1 Commit 3 deferred scope from Phase D close): happy invite, happy remove (soft-delete via removeMember), owner-removal blocked. New `e2e/d2-ownership.spec.ts` (4 tests): owner-vs-member visibility (two-context parallel browsers), transfer modal flow → /dashboard redirect, transfer success: both emails sent + audit event recorded (uses `waitForEmail` helper), §9.5 case 4 sole-owner blocked. `e2e/global-setup.ts` rewritten from 70 → 32 lines — folded Path α: removed `TEST_USERS` provisioning that violated the two-tier fixture model after recon-debt class catch (admin.listUsers cannot see test-seed.sql FK-stub rows; admin.createUser then hits unique constraint). Now a no-op with comment block documenting the two-tier fixture model. `.github/workflows/ci.yml` +12 lines on e2e job: env wiring via GitHub Secrets (`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `DIRECT_DATABASE_URL`, `ENABLE_TEST_EMAIL_CAPTURE`). Mid-smoke fix during D2 composition: `button#confirm[role="checkbox"]` selector didn't match Lane's Base UI Checkbox rendered DOM; switched to `getByRole("checkbox")` (Playwright accessibility-shaped locator) — lesson: default to accessibility-shaped locators over CSS selectors.
+
+- **Fix-forward (`bf04ea3`).** D1 happy-remove timeout bumped 5s → 15s. Local 3/3 passed in ~13s; CI ran ~2.5x slower (29.9s for happy invite). Caught at first CI verification milestone post-Commit 1 push. Same class as D3 apostrophes (local-pass-then-late-assumption pattern) but in a different shape: a late assumption (local timing applies in CI) replaced a verified one. **2nd instance of pre-push-verification-missed-late-edit-regression pattern** for codification trigger purposes (D5 fix-forward was 1st of the test-suite-run subclass; this is the 1st of the timing-assumption subclass; both fall under the "edit between local-pass and push" umbrella).
+
+- **Fix-forward (`5e5f9ee`).** Latent invite-expiry production bug at `app/(auth)/invite/[token]/page.tsx`. Before: `const isExpired = new Date() > invite.expiresAt;` — always false because `expiresAt` was string-typed at runtime (postgres-js text representation of timestamptz) despite TypeScript declaring `Date`. The `>` comparison silently coerces the string to NaN, making the expired branch always fall-through. After: `const isExpired = new Date() > new Date(invite.expiresAt);` — coerces string to Date for valid numeric comparison. Bug latent since C2 ship (April 29); 5+ days latent in production but never fired because the expired branch was never exercised by any real user (no production invites had aged past their expiry by enough margin to manifest). **7th+ instance of "local verification subset of CI verification" pattern.** Caught by D-Playwright Commit 2 Path D smoke (deliberately constructed expired invite via `expiresInDays: -1` — single-shot insert at expired state to avoid the cross-connection visibility window between Drizzle UPDATE and systemSql read in the page render).
+
+- **Commit 2 (`b12db7a`).** D3 + D4 + D5 specs (9 tests, all locally passing). New `e2e/d3-leave-workspace.spec.ts` (2 tests): owner sees inline-blocked message + Transfer link, no Leave button (spec §10.5); member opens modal → confirms → redirect to /signup + soft-delete state (spec §10.4 verbatim). New `e2e/d4-invite-accept.spec.ts` (4 tests, all paths A/B/C/D): Path A new user (signed-out) renders InviteSignupForm with readOnly email; Path B existing Lane user blocked (spec §7.3) with `.first()` for strict-mode; Path C email mismatch (spec §7.4) with `.first()` for strict-mode; Path D expired invite uses `expiresInDays: -1` to insert already-expired (avoids the latent-bug-causing update-then-read connection visibility issue). New `e2e/d5-signup.spec.ts` (3 tests, States A/B/C): State A new email signup → /dashboard + audit event (uses Drizzle `profiles.email` lookup, not `admin.listUsers` due to pagination — Lane Dev > 50 e2e users accumulated); State B email already registered: spec error + Sign in link, no redirect (Q-D5-1); State C recovery pre-fill from raw_user_meta_data (exercises latent C1 middleware fix shipped at D5).
+
+- **Commit 3 (this commit) — docs sync.** 4 files: this CHANGELOG entry, ROADMAP D-Playwright marked shipped + Phase D + D-Playwright COMPLETE + 5 parking-lot adds + 2 resolutions + count 121 → 124 + Phase E unblocked annotation, WORKING-RULES 3 new sub-bullets / top-level rules + Rule 9 empirical-case strengthening (canon ratchet 13 → 16), CLAUDE.md Part 16 D-Playwright entry + headers bumped (Phase D + D-Playwright COMPLETE).
+
+### Major findings
+
+**Three latent production bugs caught by programmatic smoke.** Each bug existed in a code path that was unreachable under normal usage and therefore invisible to manual smoke or local lint+test+build:
+
+1. **D5 State C → latent C1 middleware redirect-loop bug** (5 days latent, production-hidden by an unreachable-state precondition: `ensureBootstrapped` only returns `needs_workspace_setup` when no metadata stash exists, which never happens for any real successful signup).
+2. **D-Playwright Commit 2 Path D → latent invite-expiry comparison bug** at `app/(auth)/invite/[token]/page.tsx` (5+ days latent since C2 ship; expired branch never fired because real-world usage didn't construct the precondition with sufficient margin). Caught by deliberately constructed expired-invite smoke.
+3. **D-Playwright Commit 1 Path α → latent test-seed-vs-GoTrue mismatch** (admin.listUsers can't see FK-stub rows; admin.createUser then hit unique constraint when trying to provision `TEST_USERS` against the FK-stubs). Caught at global-setup execution.
+
+Three latent bugs caught across two arcs (D5 + D-Playwright) demonstrates that programmatic verification catches a class of bugs that exist in unreachable code paths normal usage doesn't exercise. Manual smoke cannot construct unreachable production states (no real user organically writes the precondition); programmatic smoke can. **Empirical case for Working Rule 9 strengthened** (no wording change to the original rule body; new paragraph appended after the D5-close sharpening narrative).
+
+**Recon-finding-of-already-shipped-infrastructure pattern's third independent instance.** D-Playwright PART 0 surfaced that A2a/A2b already shipped most of the e2e infrastructure (`playwright.config.ts`, smoke harness, email-capture pattern, CI e2e job scaffold). Original arc estimate 3-4h reduced to actual ~1.5-2h. **3rd instance** (D4 first, D5 second). Triggered codification at 3rd instance per the user's design — original tracking was for 4th-instance trigger; pattern was empirically consistent enough across D4/D5/D-Playwright to codify early. Sibling to "Action-import freshness recon" — that rule covers stale imports of legacy actions; this rule covers wholesale prior implementation of the arc's surface.
+
+**Diagnostic process for Path D's latent bug.** The investigation demonstrated real engineering judgment: assumption (Drizzle UPDATE visibility issue) → revised (connection pool semantics) → screenshot inspection → source read of `getInviteContext` → runtime type debugging via custom diagnostic script → identified TypeScript-says-Date-but-runtime-returns-string → 1-line production fix (`new Date(invite.expiresAt)` wrap). The "TypeScript-says-X-but-runtime-returns-Y" pattern recurred 3 times during D-arc verification (D5 ensureBootstrapped metadata read, D4 acceptInvite redirect throw-vs-return, D-Playwright getInviteContext Date/string) — pattern strong enough to codify as new working rule "Print runtime types when verifying production code paths."
+
+### Discipline canon ratchet (13 → 16)
+
+Three new working-rule codifications at this commit (canon was 13 going into D-Playwright; 16 going out):
+
+1. **Recon-finding-of-already-shipped-infrastructure** (Pre-edit composition discipline sub-bullet, sibling to Action-import freshness recon). Codified after three independent instances: D4 (C2 already shipped most of D4), D5 (C1 already shipped most of D5), D-Playwright (A2a/A2b already shipped most of e2e infra). Discipline costs ~5-10 min per arc; the catch saves multi-hour rebuilds.
+2. **Re-run full verification after any code edit between local-pass and push** (sibling rule to Working Rule 10, generalizes Rule 10 to all commits where edits land between verification and push). Codified after three independent instances: D3 apostrophe escapes (lint vs build delta), D5 auth-signup test mock orphan (late audit_log import broke pre-edit `npm test`), D-Playwright Commit 1 D1 timing (local 5s passed, CI 5s timed out — same class of late-assumption-vs-stale-verification).
+3. **Print runtime types when verifying production code paths under programmatic smoke** (top-level rule under "Verify before acting" section). Codified after three independent instances: D5 ensureBootstrapped metadata read (`unknown` → string at runtime), D4 acceptInvite redirect throw-vs-return (`void` typed, throws `NEXT_REDIRECT`), D-Playwright getInviteContext Date/string (`Date` typed, returns string from postgres-js text representation of timestamptz).
+
+**Working Rule 9 (smoke prerequisite verification) re-sharpened in-place** with a 3-latent-bug-catch empirical-case paragraph (no wording change to existing rule body). The paragraph documents the three latent bugs caught above as evidence that programmatic verification catches bugs in unreachable code paths that manual verification cannot construct.
+
+Empirical case for the canon: **13+ recon-debt class catches** across the C+D arcs (each arc surfaces 1+ "recon captured the data but didn't flag the gotcha" finding; each becomes a sub-rule).
+
+### CI gating chain (held green throughout the arc)
+
+| Stage | HEAD | Result |
+|---|---|---|
+| Pre-push #18 (Commit 1) | `3c7c3c8` | **SUCCESS** local; CI surfaced D1 timing fail at first run |
+| Fix-forward push | `bf04ea3` | **SUCCESS** — gate satisfied |
+| Pre-push #19 (Path D investigation) | mid-investigation | Diagnostic-only, no push |
+| Fix-forward push | `5e5f9ee` | **SUCCESS** — production code 1-line fix |
+| Pre-push #20 (Commit 2) | `b12db7a` | **SUCCESS** — 9 new tests local pass; CI 7m25s, Security 42s, Playwright E2E 20 tests all green |
+
+22nd run of pre-push CI status check discipline (cumulative across C3/C4/D1/D2/D3/D4/D5/D-Playwright). No push-on-red incidents since codification at C4 ship.
+
+### Two-tier fixture model now durable
+
+Pattern documented as e2e architecture invariant — future D-arc-style work follows this:
+
+- **test-seed.sql FK-stubs for pg-tap.** Bare `(id, email)` `auth.users` rows satisfy FK references for assertion-time queries inside transactions. No GoTrue auth needed at SQL level.
+- **Create-fresh-user-per-test for Playwright.** Real GoTrue users via `admin.createUser` + Drizzle inserts for supporting rows + cleanup in `finally`. Each test run constructs its own deterministic state and tears it down.
+
+The two tiers do not conflict — they exercise different test surfaces. `e2e/global-setup.ts` is now a no-op (32 lines, mostly comment block); per-test fixture creation lives in helper functions exported from `e2e/helpers/test-fixtures.ts`.
+
+### Phase D + D-Playwright FULLY COMPLETE
+
+| Item | Status | Hash |
+|---|---|---|
+| **D1 — `/settings/members`** | COMPLETE (D1 Commits 1+2 of 4 + D-Playwright Commit 3 closes deferred scope) | `93146c0` + `3c7c3c8` |
+| **D2 — `/settings/workspace` ownership transfer** | COMPLETE | `093b33f` |
+| **D3 — `/settings/profile` + leave workspace** | COMPLETE | `0012e2a` |
+| **D4 — `/invite/[token]` page-level pre-detection** | COMPLETE | `a513830` |
+| **D5 — `/signup` + recovery + latent C1 fix** | COMPLETE | `7a5f6a4` |
+| **D-Playwright — e2e harness productionized** | COMPLETE | `b12db7a` |
+
+5 D-items + 1 infrastructure arc shipped across 4 days (April 30 → May 2). Working rules canon ratcheted 8 → 16 sub-bullets across the arc. Active parking lot grew from ~67 (D1 close) to 124 (D-Playwright Commit 3 close).
+
+**Phase E unblocked next:** E1 (Resend templates, 1.75h) → E2 (cleanup-invites cron, 1h) → E3 (resolve-orphans cron, 2h) → E4 (rate limiting, 1.25h). ~6 hours total.
+
+### Files (D-Playwright arc total)
+
+- `e2e/helpers/test-fixtures.ts` (NEW, 301 lines)
+- `e2e/d1-members.spec.ts` (NEW, 158 lines, 3 tests)
+- `e2e/d2-ownership.spec.ts` (NEW, 250 lines, 4 tests)
+- `e2e/d3-leave-workspace.spec.ts` (NEW, 133 lines, 2 tests)
+- `e2e/d4-invite-accept.spec.ts` (NEW, 227 lines, 4 tests)
+- `e2e/d5-signup.spec.ts` (NEW, 176 lines, 3 tests)
+- `e2e/global-setup.ts` (rewritten 70 → 32 lines)
+- `.github/workflows/ci.yml` (+12 lines on e2e job)
+- `app/(auth)/invite/[token]/page.tsx` (+5/-2, latent invite-expiry production fix-forward)
+
+9 files across 4 substantive commits + 4 docs files in this docs commit. tsc clean, 251/251 unit/integration/pg-tap assertions still green, 16/16 Playwright tests green on CI at `b12db7a`. Build skipped per Rule 10 scope (no `.tsx` in `app/` or `components/` touched in this docs commit).
+
+### Refs
+
+- Commits: `3c7c3c8`, `bf04ea3` (fix-forward), `5e5f9ee` (production fix-forward), `b12db7a`, `[this commit]`
+- Working rules: `WORKING-RULES.md` 3 new codifications (Recon-finding-of-already-shipped-infrastructure + Re-verify after late edits + Print runtime types) + Rule 9 empirical-case strengthening
+- Roadmap: `DOCS BIG/docs/ROADMAP.md` D-Playwright marked shipped, 5 parking-lot adds, 2 resolutions-via-codification, count 121 → 124, Phase E unblocked annotation
+- Spec: `user-flows-spec.md` §5-§11 (all paths now have programmatic e2e coverage)
+
+---
+
 ## 2026-05-02 — D5 ships (`/signup` spec compliance + recovery + latent C1 fix) + Phase D COMPLETE + canon ratchet 12 → 13
 
 D5 closes Phase D with `/signup` spec compliance fixes, completion of spec §5.6's idempotent recovery story, and a substantive bonus: the programmatic State C smoke caught a latent C1 middleware redirect-loop bug that had been in production since April 28. The recovery flow was effectively unreachable code (the redirect loop would have broken any user who hit it); D5 fixed it before the bug ever fired. Two substantive code commits + one fix-forward + this docs sync.
