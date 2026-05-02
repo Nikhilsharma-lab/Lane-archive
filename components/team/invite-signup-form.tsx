@@ -51,8 +51,13 @@ export function InviteSignupForm({ token, defaultEmail, orgName }: Props) {
           name="email"
           type="email"
           required
+          readOnly
           defaultValue={defaultEmail}
+          className="cursor-not-allowed opacity-80"
         />
+        <p className="text-xs text-muted-foreground/60">
+          Email is locked to the invited address.
+        </p>
       </div>
 
       <div className="space-y-1.5">
