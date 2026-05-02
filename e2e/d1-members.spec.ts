@@ -113,8 +113,15 @@ test.describe("D1 — /settings/members", () => {
       await memberRow.locator('button:has-text("Remove")').click();
       await memberRow.locator('button:has-text("Yes")').click();
 
-      // Wait for the action to complete and the row to disappear
-      await expect(memberRow).not.toBeVisible({ timeout: 5000 });
+      // Wait for the action to complete and the row to disappear.
+      // 15s timeout matches D2's waitForURL pattern: CI is ~2.5x slower
+      // than local for full server-action + revalidatePath + re-render
+      // round-trip. 5s was too tight under CI's parallel-worker constraint
+      // (CI uses workers: 1 per playwright.config; effective sequential).
+      // D-Playwright Commit 1 fix-forward: caught at first CI verification
+      // milestone (3c7c3c8); local 7/7 didn't catch it because local
+      // round-trips average ~3-4s.
+      await expect(memberRow).not.toBeVisible({ timeout: 15000 });
 
       // Verify DB state: workspace_members row removed, profile.left_at set
       const wmRows = await db
