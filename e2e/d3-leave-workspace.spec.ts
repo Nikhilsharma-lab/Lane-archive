@@ -16,8 +16,8 @@
 
 import { test, expect } from "@playwright/test";
 import { db } from "@/db";
-import { profiles, workspaceMembers } from "@/db/schema";
-import { and, eq } from "drizzle-orm";
+import { auditLog, profiles, workspaceMembers } from "@/db/schema";
+import { and, desc, eq } from "drizzle-orm";
 import {
   createTestUser,
   createTestWorkspace,
@@ -129,5 +129,26 @@ test.describe("D3 — /settings/profile leave workspace", () => {
       .where(eq(profiles.id, member.user.id));
     expect(profileRow, "profile should still exist (soft-delete)").toBeDefined();
     expect(profileRow.leftAt, "profiles.left_at should be set").not.toBeNull();
+
+    // F1 d1-batch G13: §10.6 self-removal audit event.
+    // members.ts:128 emits member.self_remove.succeeded on success.
+    // Documented spec drift from spec's full triplet (.attempted intentionally
+    // omitted per Lane's single-event-per-call policy codified at C4).
+    const leaveAuditRows = await db
+      .select()
+      .from(auditLog)
+      .where(
+        and(
+          eq(auditLog.workspaceId, workspace.orgId),
+          eq(auditLog.eventType, "member.self_remove.succeeded"),
+          eq(auditLog.actorUserId, member.user.id),
+        ),
+      )
+      .orderBy(desc(auditLog.createdAt))
+      .limit(1);
+    expect(leaveAuditRows).toHaveLength(1);
+    expect(leaveAuditRows[0].eventData).toMatchObject({
+      workspace_name: "D3 Test Workspace",
+    });
   });
 });

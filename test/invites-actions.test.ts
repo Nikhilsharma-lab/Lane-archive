@@ -109,6 +109,10 @@ vi.mock("@/db/schema", () => ({
   invites: {},
   organizations: {},
   teams: { id: "teams.id_col", orgId: "teams.org_id_col" },
+  // F1 d1-batch G6: invites.ts createInvite emits invite.created audit on
+  // success. Mock needs auditLog symbol so the import resolves; the chain
+  // (mockInsert → mockValues → .catch) handles the actual call.
+  auditLog: {},
 }));
 
 import { createInvite, acceptInvite } from "@/app/actions/invites";
@@ -232,9 +236,13 @@ describe("createInvite() — branch coverage", () => {
     const token = (result as { token: string }).token;
     expect(token).toMatch(/^[a-f0-9]{64}$/);
 
-    // INSERT shape: workspace-only invite must NOT include team columns
-    expect(mockInsert).toHaveBeenCalledTimes(1);
-    expect(mockValues).toHaveBeenCalledTimes(1);
+    // INSERT shape: workspace-only invite must NOT include team columns.
+    // Two inserts now fire on the success path (F1 d1-batch G6): invite +
+    // invite.created audit. mockValues.mock.calls[0] is the invite INSERT;
+    // [1] is the audit INSERT. Position-0 is the only one this test cares
+    // about (invite-shape verification).
+    expect(mockInsert).toHaveBeenCalledTimes(2);
+    expect(mockValues).toHaveBeenCalledTimes(2);
     const insertedRow = mockValues.mock.calls[0][0];
     expect(insertedRow).toMatchObject({
       orgId: "org-1",
@@ -244,6 +252,20 @@ describe("createInvite() — branch coverage", () => {
     });
     expect(insertedRow).not.toHaveProperty("teamId");
     expect(insertedRow).not.toHaveProperty("teamRole");
+
+    // F1 d1-batch G6: invite.created audit emitted at position-1 with
+    // {invited_email_domain, functional_role, team_scoped}.
+    const auditRow = mockValues.mock.calls[1][0];
+    expect(auditRow).toMatchObject({
+      workspaceId: "org-1",
+      actorUserId: "user-1",
+      eventType: "invite.created",
+      eventData: {
+        invited_email_domain: "x.com",
+        functional_role: "designer",
+        team_scoped: false,
+      },
+    });
   });
 
   it("Test 7: team-scoped happy path → INSERT includes teamId/teamRole", async () => {
@@ -279,6 +301,21 @@ describe("createInvite() — branch coverage", () => {
       invitedBy: "user-1",
       teamId: "team-1",
       teamRole: "designer",
+    });
+
+    // F1 d1-batch G6: invite.created audit emitted at position-1 with
+    // team_scoped: true on this path.
+    expect(mockValues).toHaveBeenCalledTimes(2);
+    const auditRow = mockValues.mock.calls[1][0];
+    expect(auditRow).toMatchObject({
+      workspaceId: "org-1",
+      actorUserId: "user-1",
+      eventType: "invite.created",
+      eventData: {
+        invited_email_domain: "x.com",
+        functional_role: "designer",
+        team_scoped: true,
+      },
     });
   });
 });

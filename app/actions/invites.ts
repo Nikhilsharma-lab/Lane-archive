@@ -127,6 +127,29 @@ export async function createInvite(formData: FormData) {
       return { error: "Failed to create invite" };
     }
 
+    // §6.7: emit invite.created audit on success path. Mirrors Lane's
+    // single-event-per-call policy (codified at C2/C3/C4); the spec's
+    // .attempted variant is intentionally omitted — documented spec drift,
+    // consistent with member.{self,admin}_remove.* triplets shipped at C4.
+    // Fire-and-forget via .catch() per E4 audit_log integration precedent:
+    // invite is already created; audit failure shouldn't bubble back to
+    // user-facing error.
+    await db
+      .insert(auditLog)
+      .values({
+        workspaceId: profile.orgId,
+        actorUserId: profile.id,
+        eventType: "invite.created",
+        eventData: {
+          invited_email_domain: email.split("@")[1] ?? "unknown",
+          functional_role: role,
+          team_scoped: !!(teamId && teamRole),
+        },
+      })
+      .catch((err) => {
+        console.error("[invite.created] audit_log insert failed:", err);
+      });
+
     const [org] = await db
       .select()
       .from(organizations)
