@@ -7,6 +7,88 @@ All notable changes are documented here. Update this file with every PR before m
 
 ---
 
+## 2026-05-03 — F1 substantive arc ships (Playwright expansion 11 gaps closed) + canon-16 rule expansion + 8 parking-lot adds
+
+F1 closes the F-arc's first item with **Lock B** applied per Q-F1-1 — programmatic Playwright expansion preferred over manual clickthrough, empirically strengthening Working Rule 9. The original PART 0 estimated F1 as ~2h manual QA against §5-§11; PART 0 addendum's rigorous coverage-depth audit (recursive Working Rule 1 application — read each Playwright spec in full to classify FULL_E2E vs PARTIAL_E2E vs sub-flow gaps) revealed 16 sub-flow gaps catalogued across 4 FULL + 6 PARTIAL flow-level coverage states; Q-F1-9 path b trim narrowed in-scope to 13 (deferring G3 waitlist-not-approved + G5 team-scoped invite + G12 §9.5 cases 1-3 action errors to pre-launch triage). 11 of 13 in-scope gaps closed; G16 deferred for architectural reasons (page-level vs action-level audit emission). 4 commits: `f5c4588` d1-batch + `6a173a5` d4-batch + `abb6c56` d5-batch + this docs sync.
+
+**Per-batch summary**:
+
+| Commit | Gaps closed | Files | Lines |
+|---|---|---|---|
+| `f5c4588` d1-batch | G4 §6.4 invite email + G6 §6.7 invite.created audit (G6-A fold-in) + G9 §11.4 member-removed email + G11 §11.6 admin_remove.succeeded audit + G13 §10.6 self_remove.succeeded audit + G15 §6.6 invite-create blank-email validation | 4 | +210/-7 |
+| `6a173a5` d4-batch | G7 §7.2 Sub-path A FULL submit + G8 §7.2 invite.accept.succeeded audit (G7-A fold-in) + G14 §7.4 sign-out click + post-render verification | 2 | +169/-2 |
+| `abb6c56` d5-batch | G1 §5.5 row 4 workspace name too long + G2 §5.5 row 2 weak password | 1 | +106/-0 |
+| **Total** | **11 closed; 4 deferred (G3+G5+G12 path-b trim, G16 architectural)** | **5 unique** | **+485/-9** |
+
+**2 in-batch implementation closures (D5 fix-forward precedent extended)**: G6-A (invite.created audit emission added to createInvite at app/actions/invites.ts:127-148, +23 LOC) and G7-A (invite.accept.succeeded audit emission added to acceptInvite at app/actions/invites.ts:319-340, +22 LOC). Both fire-and-forget `.catch()` per E4 audit_log integration precedent; both mirror Lane's documented single-event-per-call policy (codified at C2/C3/C4; .attempted variants intentionally omitted per documented spec drift). **Boundary refinement codified empirically**: "size-small AND design-clear" warrants in-batch fold-in; "design-required" (e.g., G16's page-level vs action-level emission architectural choice) warrants defer.
+
+**9 Q-F1 locks** (set at PART 0 + addendum, held across all batches):
+- Q-F1-1: Lock B (Playwright expansion + residual manual)
+- Q-F1-2: Lane Dev Supabase
+- Q-F1-3: Hybrid (e2e via ENABLE_TEST_EMAIL_CAPTURE; residual manual sends real per-template later)
+- Q-F1-4: 13 of 16 gaps in scope (path b trim)
+- Q-F1-5: Cron verification at F3
+- Q-F1-6: Exit gate 0 P0, ≤3 P1, CI green
+- Q-F1-7: Per-spec-file batches (d1, d4, d5 + docs sync)
+- Q-F1-8: Helper additions inline with first using-test
+- Q-F1-9: Path b trim — G3, G5, G12 deferred to pre-launch triage
+
+**CANON-16 RULE EXPANSION**: "Print runtime types when verifying production code paths under programmatic smoke" → "Verify runtime behavior at recon time before composing against assumptions". The expansion encompasses both runtime type drift (existing 4 instances) AND production behavior drift (new 2 instances) sharing a common epistemic root (assumption vs verification). Body restructured into "(A) Runtime type drift" + "(B) Production behavior drift" sections; added F1 d5-batch's preventive case as empirical evidence of the rule's value when applied (drift didn't manifest because pre-flight read production code first). 6 instances combined empirical case — D5 ensureBootstrapped metadata (type-drift), D4 acceptInvite redirect throw-vs-return (type/behavior overlap), D-Playwright getInviteContext timestamptz (type-drift load-bearing), E4 expiry bug (type-drift; first non-arc-driven catch), F1 d4-batch G14 sign-out flow (behavior-drift), F1 d5-batch dual-tier validation (behavior-drift preventive case). Canon stays at 17 — rule expansion is in-place strengthening, not new sub-bullet (Option A successful).
+
+**Working Rule 1's 8th-11th post-codification applications across F1**:
+- 8th application (F1 PART 0): surfaced 16 of 20 test files + 7 e2e Playwright specs already shipped covering §5-§11
+- 9th application (F1 PART 0 addendum): rule applied **recursively** to coverage matrix — read each Playwright spec in full to test the file-existence proxy hypothesis; surfaced 16 sub-flow gaps despite 100% file-level coverage
+- 10th application (d1-batch): pre-flight caught 5 deviations (1 implementation gap at G6 + 4 operational adjustments: waitForEmail signature, template return shape, event_type variant suffixes, eventData payload shapes)
+- 11th application (d4-batch): pre-flight caught 2 implementation gaps (G7+G8 + G16) + 1 architectural finding (G14 sign-out flow assumption)
+
+Pattern across 11 post-codification applications now operational expectation: PART 0 catches scope-bounding compression at ~70-80% infrastructure-already-shipped ratio; pre-flight at each substantive batch surfaces 1-5 deviations from composition draft. The rule's discipline value compounds across an arc — F1 PART 0 addendum's recursive application demonstrates the rule extends to its own output (the inventory).
+
+**CI quality gate dimension (canon-17 sub-bullet) 2nd-4th post-codification applications**: narrative shifts from E-arc's "growth at every application" to F1 arc's "holds at every application" — by design, since F1 batches were predominantly e2e-only changes after the 2 in-batch implementation closures (G6-A + G7-A). Branches margin held flat at +2.22% across all 3 F1 substantive batches.
+
+**Branches margin growth narrative across all 5 arcs (E1 → F1)**:
+
+| Close | Branches margin | Δ |
+|---|---|---|
+| E1 | +0.37% (thin floor post-fix-forward) | (baseline) |
+| E2 | +0.53% | +0.16% |
+| E3 | +0.78% | +0.25% |
+| E4 | +2.15% | +1.37% (biggest single-arc growth) |
+| F1 d1-batch | +2.22% | +0.07% (G6-A emission lifted; tests covered) |
+| F1 d4-batch | +2.22% | flat (.catch() branch offset elsewhere) |
+| F1 d5-batch | +2.22% | flat (e2e-only, no production code delta) |
+
+Cumulative growth +1.85% across 5 arcs. Temporary CI fragility tracking item from E1 close (parking-lot 2026-05-02; resolution criterion: branches margin >+3% buffer) approaches but doesn't yet close at +2.22%; needs ~0.78% more growth. F2-F5 + future arcs may close it.
+
+**Coverage-depth-drift class — 2 instances tracked**: G6 d1-batch (§6.7 invite.created audit not emitted) + G7+G8+G16 d4-batch (§7.2 succeeded + §7.3 blocked_duplicate_user audit not emitted). Codification candidate at 3rd-instance trigger; tracked in parking-lot.
+
+**8 parking-lot adds (2026-05-03 F1 close)**:
+1. G3 §5.5 row 3 waitlist-not-approved deferred per Q-F1-9 path b trim
+2. G5 §6 team-scoped invite deferred per Q-F1-9 path b trim
+3. G12 §9.5 cases 1-3 action errors deferred per Q-F1-9 path b trim
+4. G16 §7.3 blocked_duplicate_user audit — architectural choice deferred (page-level vs action-level emission for triage decision-making)
+5. §6.6 invalid-role test — deferred (UI-unreachable via `<select>` enumerated values; Q-F1-8 inline-helper threshold not met)
+6. audit_log cleanup helper extension — codification candidate if 2-3 more tests need the manual cleanup pattern from G7
+7. Supabase admin API transient flake — 1st instance d1-batch Step 7 (`createTestUser failed: {}`); track for 3rd-instance trigger before investigating
+8. Coverage-depth-drift class — 2 instances tracked (G6 + G7+G8+G16); codification candidate at 3rd-instance trigger
+
+Active parking-lot count 140 → 148 (+8 / -0).
+
+**Verification**: 217 unit + 24 e2e (was 21 baseline + 3 new across batches) green at `abb6c56`. tsc + lint (30 baseline) + build all clean. 35 runs of pre-push CI status check discipline cumulative (clean push-on-green at every F1 batch).
+
+**F1 manual residual QA pending** (~30-45 min real-email-render + visual polish per Q-F1-3 hybrid lock); can roll into F2.
+
+**F2 unblocked next** (fix any P0/P1 issues from F1 manual residual QA + any issues that surface from F1 Playwright expansion in real-world usage; F2 estimate per ROADMAP: ~1-4h depending on issue count). F2-F5 + Week 8 GTM behind F2.
+
+Files (this docs commit only):
+- CHANGELOG.md (this entry)
+- CLAUDE.md (headers + Part 16 entry + footer)
+- DOCS BIG/docs/ROADMAP.md (F1 marked shipped + parking-lot adds + active count 140 → 148 + Next session pointer F1 → F2)
+- DOCS BIG/docs/WORKING-RULES.md (canon-16 rule expansion + Rule 1 8th-11th application narrative + canon-17 sub-bullet 2nd-4th application narrative)
+
+Refs: F1 substantive arc complete. PR #92 (E4 close), prior commits f5c4588 + 6a173a5 + abb6c56 (F1 batches).
+
+---
+
 ## 2026-05-03 — E4 ships (rate limiting) + Phase E 100% COMPLETE + 4 in-place rule strengthenings (no canon ratchet)
 
 E4 closes Phase E's fourth and final item with rate limiting per spec §4.8: 3 sliding-window buckets (signup 5/h IP, invite-create 20/h owner, invite-accept 10/h IP) + 3 Server Action checkers + 3 caller integrations + audit_log integration where workspace_id is available + 1-line expiry-bug fix-forward folded into Commit 1. Two commits: Commit 1 (`25d7863`) + this docs sync. **Phase E 100% complete (4 of 4 items shipped).** Discipline canon stays at 17 (no new codifications); 4 rules got empirical-case strengthening in-place: Working Rule 1 (7th post-codification application); CI quality gate inventory sub-bullet from E3 Commit 2 (1st post-codification application with biggest single-arc margin growth +1.37%); Print runtime types rule (4th instance + 1st non-arc-driven catch); Re-run full verification rule (2nd consecutive pre-push gap-closure across E-arc).

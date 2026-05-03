@@ -31,10 +31,15 @@ These rules were developed across the April 14-16, 2026 sessions. They exist bec
   - Count-based verification can false-positive when a column name
     appears on multiple tables or pre-exists on the target. Use
     `(table_name, column_name)` pair matching, not `IN (list)` counts.
-- **Print runtime types when verifying production code paths under
-  programmatic smoke.** The TypeScript type system silently lies when
-  the runtime returns a different shape than declared. Common drift
-  sources:
+- **Verify runtime behavior at recon time before composing against
+  assumptions.** The TypeScript type system silently lies — and so do
+  composition drafts written from spec text or memory. When verifying
+  what a code path actually does, read the production code at recon
+  time before composing tests, edits, or assertions against any
+  assumption. Two failure modes share this epistemic root:
+
+  **(A) Runtime type drift** — declared types don't match runtime
+  values:
   - `timestamptz` columns return strings via postgres-js (TypeScript
     types declare `Date`); comparisons like `new Date() > columnValue`
     silently coerce the string to NaN, making the branch always
@@ -48,47 +53,79 @@ These rules were developed across the April 14-16, 2026 sessions. They exist bec
     `Uuid`; admin SDK calls like `auth.admin.getUserById(uuid)` reject
     string-typed UUIDs that pass tsc.
 
-  The pattern hides specifically because the type system gives false
-  confidence; only `console.log(typeof x)` on actual runtime values
-  exposes it. When verifying a code path under programmatic smoke,
-  print runtime types of any value that crosses a system boundary
-  (DB read, framework return, third-party SDK).
+  **(B) Production behavior drift** — composition assumes one
+  behavior; production code does something else:
+  - Sign-out / sign-in flows that `router.refresh()` in place instead
+    of redirecting to `/login` — pages re-render with no session and
+    fall through to a different signed-out branch.
+  - Error message wording differs from spec quotation by punctuation
+    or article (e.g., "Workspace name is too long." vs spec's "is too
+    long" — same semantic intent, divergent string assertion).
+  - Validation tiers (HTML5 client-side vs server-side action) shift
+    which error path fires for a given test input — e.g., HTML5
+    `maxLength={100}` truncates client-side before server validation
+    sees the input; HTML5 `minLength={8}` blocks form submit before
+    Supabase Auth password policy fires.
+  - Audit emissions / events that spec mandates but production action
+    code doesn't yet emit — composition tests assert against a row
+    that was never written.
 
-  Three independent instances during D-arc verification triggered
-  codification:
+  Both modes hide because the surface signal (type signature, spec
+  text, prior-batch precedent) gives false confidence. Only reading
+  the actual production code at recon time exposes the drift before
+  composition.
+
+  Mitigations during recon:
+  - Print runtime types of values crossing system boundaries
+    (`console.log(typeof x)` on DB reads, framework returns, third-
+    party SDK responses).
+  - For behavior assumptions: read the actual function body (action,
+    page render, component handler) — not the spec wording or prior-
+    batch test fixtures.
+  - Verify exact error message strings by grep on production code,
+    not by quoting spec verbatim into assertions.
+
+  Rule established 2026-05-02 (D-Playwright Commit 3) after three
+  independent type-drift instances; expanded 2026-05-03 (F1 close)
+  to encompass production behavior drift after three additional
+  behavior-drift catches surfaced the shared epistemic root.
+
+  **Six instances combined empirical case** (D-arc + E-arc + F1-arc;
+  type-drift counted once per class):
   - D5 `ensureBootstrapped` metadata read — `user.user_metadata
     .pending_org_name` typed as `unknown`; runtime returned a string
-    but the discrepancy only surfaced via runtime-type print after a
-    misbehavior trace.
+    (type-drift class).
   - D4 `acceptInvite` redirect throw-vs-return — `redirect()` typed
-    as `void`; throws `NEXT_REDIRECT` at runtime. Action's catch block
-    accidentally swallowed the redirect until empirical trace surfaced
-    the throw.
+    as `void`; throws `NEXT_REDIRECT` at runtime. Action's catch
+    accidentally swallowed the throw (type/behavior overlap).
   - D-Playwright `getInviteContext` Date/string — `expiresAt` typed as
-    `Date`; runtime returns string from postgres-js text representation
-    of timestamptz. Production comparison `new Date() >
-    invite.expiresAt` silently coerced the string to NaN, making the
-    expired branch always fall through. 5+-day-latent production bug
-    caught by deliberately constructed expired-invite smoke.
+    `Date`; runtime returns string from postgres-js. 5+-day-latent
+    production bug caught by deliberately constructed expired-invite
+    smoke (type-drift class; load-bearing instance).
+  - E4 expiry bug at `app/actions/invites.ts:198` — same timestamptz
+    class as D-Playwright; caught while reading acceptInvite for rate-
+    limit integration (NOT during deliberate type-drift verification).
+    First non-arc-driven catch; demonstrates rule's value extending
+    from "deliberate verification" to "alert reading discipline."
+  - F1 d4-batch G14 sign-out flow — composition draft assumed Sign
+    out → /login redirect; production reality is `supabase.auth
+    .signOut() + router.refresh()` in place, falling through to
+    `InviteSignupForm`. Behavior-drift caught at pre-flight via
+    component read (behavior-drift class).
+  - F1 d5-batch dual-tier validation — composition draft assumed
+    single-tier validation for §5.5 row 2 + row 4; pre-flight read
+    revealed HTML5 `maxLength={100}` + `minLength={8}` as first-line
+    defenses with server-side as defense-in-depth. Drift didn't
+    manifest because pre-flight read production code first
+    (behavior-drift class; **preventive case** — empirical evidence
+    for the rule's value when applied).
 
-  Rule established 2026-05-02 (D-Playwright Commit 3) after the third
-  independent instance.
-
-  Empirical case strengthening (E4 close, 2026-05-03): 4th instance
-  and **first non-arc-driven catch**. The latent bug at
-  `app/actions/invites.ts:198` (post-rate-limit additions) is the same
-  class as the D-Playwright catch at `app/(auth)/invite/[token]/page.tsx`
-  — `new Date() > invite.expiresAt` against string-typed expiresAt
-  coerces to NaN, expired branch never fires. This time the bug was
-  caught while reading `acceptInvite` for rate-limit integration purposes
-  (E4 PART 0 recon for caller surface inventory), NOT during deliberate
-  type-drift verification. Rule's value extends from "deliberate
-  verification work catches type drift" to "alert reading discipline
-  catches type drift" — once the rule is internalized, the specific
-  pattern (Drizzle Date type vs postgres-js string return for
-  timestamptz columns; `void` typed redirect that throws; etc.) becomes
-  recognizable in any code-review context. Codification → discipline
-  internalization is the rule's medium-term value trajectory.
+  Rule's medium-term value trajectory: codification → discipline
+  internalization. Once the patterns (Drizzle Date type vs postgres-js
+  string; `void` typed redirect that throws; client-side HTML5 tier
+  vs server-side validation tier; spec-quoted error vs production
+  string) become recognizable, alert reading at any recon time
+  catches drift before it manifests.
 
 ### Blocker-gated cleanup before spine work
 
@@ -479,6 +516,47 @@ at ~70-80% infrastructure-already-shipped ratio (D4 + D5 + D-Playwright
 + E1 + E2 + E3). PART 0's scope-bounding compression is now
 operational expectation across both phases of the E-arc.
 
+Empirical case strengthening (F1 close, 2026-05-03): 8th-11th
+post-codification applications, all within F1 arc. The rule applied
+**recursively** at F1 — the original PART 0's coverage matrix was
+itself a hypothesis that the PART 0 addendum tested via the same
+discipline (read existing test surfaces; verify what each Playwright
+spec actually exercises vs what's claimed at file-existence level).
+
+- **8th application (F1 PART 0 — manual QA recon)**: surfaced 16 of 20
+  test files + 7 e2e Playwright specs already shipped covering
+  §5-§11. Original Option A lean was "manual clickthrough ~2h" given
+  comprehensive automated coverage at file-existence level. (Lock B
+  pivot at addendum revised this — the file-existence signal was
+  insufficient depth proxy; addendum re-recon caught the gap.)
+- **9th application (F1 PART 0 addendum — coverage-depth audit)**:
+  rule applied recursively to coverage matrix. Read each Playwright
+  spec in full to classify FULL_E2E vs PARTIAL_E2E coverage at
+  flow-level; surfaced 4 FULL + 6 PARTIAL flows with 16 sub-flow
+  gaps catalogued. The recursive application is the rule's own
+  validation: when the inventory itself is a hypothesis, re-recon
+  with depth tests it. Same epistemic discipline at one level deeper.
+- **10th application (F1 d1-batch — invite + member operations)**:
+  pre-flight caught 5 deviations (1 implementation gap at G6 +
+  4 operational adjustments: waitForEmail signature, template return
+  shape, event_type variant suffixes, eventData payload shapes).
+  Composition draft would have failed at edit time on all 5;
+  recon corrected each before composition.
+- **11th application (F1 d4-batch — invite-accept flows)**: pre-flight
+  caught 2 implementation gaps (G7+G8 + G16) + 1 architectural
+  finding (G14 sign-out flow assumption). G7-A folded into batch
+  per "size-small AND design-clear" boundary; G16 deferred per
+  "design-required" boundary; G14 verification adapted at
+  composition.
+
+Pattern across 11 post-codification applications now operational
+expectation: PART 0 catches scope-bounding compression at ~70-80%
+infrastructure-already-shipped ratio; pre-flight at each substantive
+batch surfaces 1-5 deviations from composition draft. The rule's
+discipline value compounds across an arc — F1 PART 0 addendum's
+recursive application demonstrates the rule extends to its own
+output (the inventory).
+
 **CI quality gate inventory.** Recon explicitly inventories CI quality
 gates in addition to runtime infrastructure. Coverage thresholds,
 branch-coverage margins, lint baselines, and any other CI-side gates
@@ -565,6 +643,48 @@ of CI quality gates → explicit branch math at recon → test scope
 locked at composition → 100% branch coverage → margin growth.
 Discipline working at consistent precision across 4 applications
 (E1 discovery + E2/E3/E4 deliberate uses).
+
+Empirical case strengthening (F1 close, 2026-05-03): **2nd-4th
+post-codification applications across F1 substantive batches**. The
+narrative shifts from "growth at every application" (E-arc) to
+"holds at every application" (F1 arc) — with deliberate reasoning.
+F1 batches were predominantly e2e-only changes after the two
+in-batch implementation closures (G6-A at d1; G7-A at d4); e2e
+changes don't move unit-test-driven coverage measurements, so
+margins held flat by design.
+
+| Close | Branches margin | Δ |
+|---|---|---|
+| E1 | +0.37% (thin floor post-fix-forward) | (baseline) |
+| E2 | +0.53% | +0.16% |
+| E3 | +0.78% | +0.25% |
+| E4 | +2.15% | +1.37% (biggest single-arc growth) |
+| F1 d1-batch | +2.22% | +0.07% (G6-A emission lifted; tests covered) |
+| F1 d4-batch | +2.22% | flat (.catch() branch offset elsewhere) |
+| F1 d5-batch | +2.22% | flat (e2e-only, no production code delta) |
+
+- **2nd application (d1-batch)**: PART 0 + addendum projected
+  G6-A audit emission would add 1 branch (.catch fall-through) +
+  test coverage of the success path. Implementation: branches grew
+  +0.07%; floor lifted to +2.22%.
+- **3rd application (d4-batch)**: PART 0 projected G7-A emission
+  would add 1 branch with similar offset behavior. Implementation:
+  branches held flat at +2.22%; the new .catch() branch's existence
+  offset coverage gains in test additions proportionally.
+- **4th application (d5-batch)**: PART 0 confirmed e2e-only changes
+  expected (no production code delta). Implementation: branches
+  held flat at +2.22% as projected.
+
+Cumulative growth +1.85% across 4 arcs (E1 → F1). Resolution
+criterion (>+3% buffer) approaches but doesn't yet close at +2.22%;
+needs ~0.78% more growth. F2-F5 + future arcs may close it through
+substantive production code expansion + proportional test coverage.
+
+Discipline working as designed across 4 post-codification
+applications, including the first arc where margin "held flat"
+matches projection rather than growing — i.e., the rule's value
+extends from "drives growth" to "drives accurate projection of
+growth or hold under the specific arc's scope shape."
 
 **Route-group revalidatePath verification.** When introducing the
 first `revalidatePath()` call in a server action, verify the path
