@@ -74,6 +74,22 @@ These rules were developed across the April 14-16, 2026 sessions. They exist bec
   Rule established 2026-05-02 (D-Playwright Commit 3) after the third
   independent instance.
 
+  Empirical case strengthening (E4 close, 2026-05-03): 4th instance
+  and **first non-arc-driven catch**. The latent bug at
+  `app/actions/invites.ts:198` (post-rate-limit additions) is the same
+  class as the D-Playwright catch at `app/(auth)/invite/[token]/page.tsx`
+  — `new Date() > invite.expiresAt` against string-typed expiresAt
+  coerces to NaN, expired branch never fires. This time the bug was
+  caught while reading `acceptInvite` for rate-limit integration purposes
+  (E4 PART 0 recon for caller surface inventory), NOT during deliberate
+  type-drift verification. Rule's value extends from "deliberate
+  verification work catches type drift" to "alert reading discipline
+  catches type drift" — once the rule is internalized, the specific
+  pattern (Drizzle Date type vs postgres-js string return for
+  timestamptz columns; `void` typed redirect that throws; etc.) becomes
+  recognizable in any code-review context. Codification → discipline
+  internalization is the rule's medium-term value trajectory.
+
 ### Blocker-gated cleanup before spine work
 
 Before starting any spine item (a checklist entry on the active
@@ -432,6 +448,21 @@ coverage impact AS gate, not aspirational guidance. Test scope is
 gate-aware at composition time. Track for 3rd-instance trigger before
 codifying as Rule 1 sub-bullet expansion or standalone rule.
 
+Empirical case strengthening (E4 close, 2026-05-03): 7th
+post-codification application. PART 0 confirmed 9 of 12 components
+already shipped (lib/rate-limit.ts foundation with selectRateLimiterConfig
++ ensureLimiters lazy init, fail-closed-in-prod pattern, Upstash Redis
+client, sliding-window + prefix + 429 response patterns, caller
+integration pattern (API routes adapted to Server Actions),
+audit_log schema with text event_type, vitest + console-spy convention
+from test/rate-limit-config.test.ts, Server Action error-shape
+convention, next/headers IP extraction). E4's actual scope: 3 new
+checkers + 3 caller integrations + 1 new test file. Estimate ~1h25m;
+actual ~1h45m including expiry-bug addendum. Pattern consistent across
+7 applications (D4 + D5 + D-Playwright + E1 + E2 + E3 + E4) at
+~70-80% infrastructure-already-shipped ratio. The rule's value is
+no longer "novel discovery" — it's "operational expectation."
+
 Empirical case strengthening (E3 close, 2026-05-03): 6th
 post-codification application. PART 0 confirmed 11 of 15 components
 already shipped (`lib/cron/auth.ts` Bearer auth helper, `vercel.json`
@@ -508,6 +539,32 @@ converted what was tracked as a temporary CI fragility (parking-lot
 Rule established 2026-05-03 (E3 Commit 2) after three independent
 instances + 2-arc empirical validation. Codifies the dimension
 parking-lotted at E1 close + tracked through E2 close.
+
+Empirical case strengthening (E4 close, 2026-05-03): **1st post-
+codification application**. PART 0 Step 5 projected ~9 new branches
+needing 100% coverage to maintain the +0.78% margin floor (E3 close).
+Implementation delivered with the **biggest single-arc margin growth**
+across the entire E-arc:
+
+| Close | Branches margin | Δ |
+|---|---|---|
+| E1 | +0.37% (thin floor post-fix-forward) | (baseline) |
+| E2 | +0.53% | +0.16% |
+| E3 | +0.78% | +0.25% |
+| **E4** | **+2.15%** | **+1.37%** ← biggest single-arc growth |
+
+Cumulative growth +1.78% across 3 arcs. Statements grew 67.49% → 71.09%
+(+3.60%); branches 65.37% → 67.15% (+1.78%); functions 47.84% → 49.49%
+(+1.65%); lines 67.07% → 70.54% (+3.47%). The temporary CI fragility
+tracking item from E1 close (parking-lot 2026-05-02, resolution
+criterion: branches margin >+3% buffer) is approaching resolution at
++2.15%; needs ~0.85% more growth — F-arc may close it naturally.
+
+The rule is now empirically validated as designed. PART 0 inventory
+of CI quality gates → explicit branch math at recon → test scope
+locked at composition → 100% branch coverage → margin growth.
+Discipline working at consistent precision across 4 applications
+(E1 discovery + E2/E3/E4 deliberate uses).
 
 **Route-group revalidatePath verification.** When introducing the
 first `revalidatePath()` call in a server action, verify the path
@@ -792,6 +849,20 @@ gaps.
 
 Rule established 2026-05-02 (D-Playwright Commit 3) after the third
 independent instance.
+
+Empirical case strengthening (E4 close, 2026-05-03): pre-push
+gap-closure pattern continues at 2nd consecutive E-arc instance.
+E3 Test 8 added pre-push when synthesis review surfaced Q-E3-4 lock
+without explicit test coverage; E4 expiry-bug fix folded pre-push
+when synthesis review surfaced a side-effect finding (latent runtime-
+type-drift bug at app/actions/invites.ts:198 — same class as 5e5f9ee).
+Both gap closures shipped as part of the substantive Commit 1, not
+as separate fix-forward commits after CI red. Discipline shift from
+E1 fix-forward pattern (synthesize → push → CI red → fix-forward) to
+E3-E4 pattern (synthesize → catch gap at review → addendum → push
+green) is now empirically observed across 2 consecutive arcs;
+codification candidate at 4th independent instance per the
+codify-at-3-or-4 precedent. Track as parking-lot.
 
 ## Pre-push CI status check
 

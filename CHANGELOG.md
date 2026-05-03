@@ -7,6 +7,141 @@ All notable changes are documented here. Update this file with every PR before m
 
 ---
 
+## 2026-05-03 — E4 ships (rate limiting) + Phase E 100% COMPLETE + 4 in-place rule strengthenings (no canon ratchet)
+
+E4 closes Phase E's fourth and final item with rate limiting per spec §4.8: 3 sliding-window buckets (signup 5/h IP, invite-create 20/h owner, invite-accept 10/h IP) + 3 Server Action checkers + 3 caller integrations + audit_log integration where workspace_id is available + 1-line expiry-bug fix-forward folded into Commit 1. Two commits: Commit 1 (`25d7863`) + this docs sync. **Phase E 100% complete (4 of 4 items shipped).** Discipline canon stays at 17 (no new codifications); 4 rules got empirical-case strengthening in-place: Working Rule 1 (7th post-codification application); CI quality gate inventory sub-bullet from E3 Commit 2 (1st post-codification application with biggest single-arc margin growth +1.37%); Print runtime types rule (4th instance + 1st non-arc-driven catch); Re-run full verification rule (2nd consecutive pre-push gap-closure across E-arc).
+
+### Shipped — E4 (rate limiting)
+
+- **Commit 1 (`25d7863`).** 4 files, +447/-2. Extended `lib/rate-limit.ts` (+140L) with 3 new sliding-window buckets (`_signupLimiter` 5/h `lane:signup`, `_inviteCreateLimiter` 20/h `lane:invite-create`, `_inviteAcceptLimiter` 10/h `lane:invite-accept` — Q-E4-3 principled drift from spec's `ratelimit:*` prefix to Lane's `lane:*` convention) + private `extractIp()` helper using `next/headers` `headers().get("x-forwarded-for")` with `"unknown"` sentinel fallback per Q-E4-4 + exported `ActionRateLimitResult` type (`{rateLimited, retryAfter, error} | null` per Q-E4-5; diverges from existing API-route `NextResponse | null` for Server Action surface-boundary adaptation) + 3 new Server Action checkers (`checkSignupRateLimitAction`, `checkInviteCreateRateLimitAction(ownerId)`, `checkInviteAcceptRateLimitAction`). `app/actions/auth.ts` (+14L) signup rate-limit at function start with `console.warn` audit per Q-E4-7 (pre-workspace per D5 single-event-per-call precedent — `audit_log.workspace_id` NOT NULL constraint blocks pre-workspace events). `app/actions/invites.ts` (+77/-2L) `createInvite` rate-limit + audit_log INSERT inside `withAuthContext` callback after profile resolves (workspace_id from profile.orgId); `acceptInvite` rate-limit at function start with best-effort audit_log INSERT via `getInviteContext(token).catch(() => null)` for invalid-token graceful skip; **1-line expiry-bug fix-forward at line 198** matching `5e5f9ee` idiom (2nd instance of runtime-type-drift class — `new Date() > new Date(invite.expiresAt)` to coerce string to Date). New `test/rate-limit-buckets.test.ts` (NEW, 218L) with vi.hoisted Shape A pattern mocking `@upstash/ratelimit` + `@upstash/redis` + `next/headers`; 7 it blocks across 3 describe groups covering each checker's under-limit + at-limit branches plus 1 IP-fallback test for `"unknown"` sentinel.
+
+- **Commit 2 (this commit) — docs sync.** 4 files: this CHANGELOG entry, ROADMAP E4 marked shipped + Next session pointer E4 → F1 + 4 parking-lot adds + count 136 → 140 + footer last-updated, **WORKING-RULES 4 in-place empirical-case strengthenings** (no rule wording changes; canon stays at 17), CLAUDE.md Part 16 E4 entry + sprint/footer headers bumped (Phase E 100% complete).
+
+### Q-E4 locks (8 questions captured at PART 0, all locked before composition)
+
+| Q | Lock | Reasoning |
+|---|---|---|
+| **Q-E4-1** | Extend `lib/rate-limit.ts` (single-file growth) | Lane has 8 callers using existing checkers; adding 3 more keeps everything in one file (~200 lines total) without premature decomposition |
+| **Q-E4-2** | Spec §4.8 verbatim values | 5/h IP signup, 20/h owner invite-create, 10/h IP invite-accept, sliding window |
+| **Q-E4-3** | Lane prefix convention (`lane:*`) | Cross-cutting prefix consistency outweighs spec wording drift; existing `lane:ai`, `lane:api` set the precedent. Principled drift from spec's `ratelimit:*` documented in code comment |
+| **Q-E4-4** | IP extraction inside checkers | `headers().get("x-forwarded-for")` with `"unknown"` sentinel fallback; co-located with rate-limit logic |
+| **Q-E4-5** | `ActionRateLimitResult` shape | Server Actions return data objects to clients (not Response objects); diverges intentionally from existing `NextResponse \| null` shape |
+| **Q-E4-6** | 7 tests with full branch coverage | vi.hoisted Shape A pattern matching E2/E3 reference |
+| **Q-E4-7** | console.warn for signup; audit_log for invite-create/invite-accept | Pre-workspace per D5 precedent (`audit_log.workspace_id` NOT NULL) → console.warn for signup; workspace_id available → audit_log INSERT for invite-* checkers |
+| **Q-E4-8** | `Action` suffix for new checkers | Type clarity at call sites; existing `checkAiRateLimit` and `checkGeneralRateLimit` unchanged |
+
+### Working Rule 1's 7th post-codification application
+
+E4 PART 0 confirmed 9 of 12 components already shipped:
+- ✅ `lib/rate-limit.ts` foundation with `selectRateLimiterConfig` + `ensureLimiters` lazy init
+- ✅ Fail-closed-in-prod pattern (selectRateLimiterConfig throws if env vars unset in production)
+- ✅ Upstash Redis client + `@upstash/ratelimit` package
+- ✅ Sliding-window + prefix + 429 response patterns
+- ✅ Caller integration pattern (8 API routes; pattern adapted to Server Actions)
+- ✅ `audit_log` schema with `text` event_type (no enum migration needed for `rate_limit.exceeded`)
+- ✅ Vitest + console-spy convention from `test/rate-limit-config.test.ts`
+- ✅ Server Action error-shape convention (`{error, errorCode}` matches across auth/invites/ownership/members)
+- ✅ `next/headers` available for IP extraction (precedent: `lib/supabase/server.ts:2`)
+
+**E4's actual scope: 3 of 12 components — 3 new Server Action checkers + 3 caller integrations + 1 new test file.**
+
+7th post-codification application across C+D+E arcs (D4 + D5 + D-Playwright + E1 + E2 + E3 + E4). Pattern consistent at ~70-80% infrastructure-already-shipped ratio. The rule's value is no longer "novel discovery" — it's "operational expectation." Working Rule 1 empirical case strengthened in-place at WORKING-RULES.md.
+
+### CI quality gate dimension — 1st post-codification application (canon 17 sub-bullet, biggest single-arc growth)
+
+E3 Commit 2 codified the CI quality gate dimension as a new sub-bullet under Pre-edit composition discipline (canon ratchet 16 → 17). E4 PART 0 was the 1st arc to apply the dimension AT recon time post-codification.
+
+**Outcome**: Step 5's coverage projection (~9 new branches with 100% coverage to maintain or expand the +0.78% margin floor) delivered **biggest single-arc margin growth across the entire E-arc**:
+
+| Close | Branches margin | Δ |
+|---|---|---|
+| E1 | +0.37% (thin floor post-fix-forward) | (baseline) |
+| E2 | +0.53% | +0.16% |
+| E3 | +0.78% | +0.25% |
+| **E4** | **+2.15%** | **+1.37%** ← biggest single-arc growth |
+
+Cumulative growth +1.78% across 3 arcs. Statements grew 67.49% → 71.09% (+3.60% across the E-arc); branches 65.37% → 67.15% (+1.78%); functions 47.84% → 49.49% (+1.65%); lines 67.07% → 70.54% (+3.47%). Temporary CI fragility tracking item from E1 close (parking-lot 2026-05-02, resolution criterion: branches margin >+3% buffer) is approaching resolution at +2.15%; needs ~0.85% more growth — F-arc may close it naturally.
+
+The rule is now empirically validated at consistent precision across 4 applications (E1 discovery + E2/E3/E4 deliberate uses).
+
+### Runtime-type-drift rule — 4th instance + 1st non-arc-driven catch
+
+The latent bug at `app/actions/invites.ts:198` (post-rate-limit additions; was line 134 pre-E4 edits) is the 4th instance of the runtime-type-drift rule's class:
+1. D5 `ensureBootstrapped` metadata read (`unknown` → string at runtime)
+2. D4 `acceptInvite` redirect throw-vs-return (`void` typed, throws `NEXT_REDIRECT`)
+3. D-Playwright `getInviteContext` Date/string at `app/(auth)/invite/[token]/page.tsx` (5e5f9ee fix-forward)
+4. **E4 PART 0 (this commit)**: same `getInviteContext` Date/string pattern at `app/actions/invites.ts:198`
+
+**Instance 4 is the 1st non-arc-driven catch.** Caught while reading `acceptInvite` for rate-limit integration purposes (E4 PART 0 recon for caller surface inventory), NOT during deliberate type-drift verification. Rule's value extends from "deliberate verification work catches type drift" to "alert reading discipline catches type drift" — once the rule is internalized, the specific patterns (Drizzle `Date` type vs postgres-js string return for timestamptz columns; `void` typed redirect that throws; JSONB metadata reads returning string-encoded values) become recognizable in any code-review context.
+
+**Codification → discipline internalization** is the rule's medium-term value trajectory. WORKING-RULES.md empirical case strengthened in-place.
+
+### Pre-push gap-closure pattern (Working Rule 2 — 2nd consecutive E-arc instance)
+
+E3 Test 8 added pre-push when synthesis review surfaced Q-E3-4 lock without explicit test coverage; E4 expiry-bug fix folded pre-push when synthesis review surfaced runtime-type-drift latent bug. Both gap closures shipped as part of the substantive Commit 1, NOT as separate fix-forward commits after CI red.
+
+**Discipline shift from E1's fix-forward pattern** ("synthesize → push → CI red → fix-forward") **to E3-E4's pre-push gap-closure pattern** ("synthesize → catch gap at review → addendum → push green") is now empirically observed across 2 consecutive arcs. Codification candidate at 4th independent instance per the codify-at-3-or-4 precedent (currently 2 instances; needs 1-2 more). Tracked as parking-lot.
+
+### Coverage state at E4 close
+
+| Metric | Pre-E4 (E3 close) | Post-E4 | Threshold | Δ |
+|---|---|---|---|---|
+| Statements | 69.17% | **71.09%** | 65% | +1.92% |
+| Branches | 65.78% | **67.15%** | 65% | +1.37% (biggest single-arc growth) |
+| Functions | 48.69% | **49.49%** | 40% | +0.80% |
+| Lines | 68.81% | **70.54%** | 65% | +1.73% |
+
+All 4 metrics improved simultaneously. **217 unit + 8 integration + 60 pg-tap = 285 total assertions** green at `25d7863`. Lines + Statements both broke 70% threshold for the first time post-E4.
+
+### Spec drift documented (2 principled, all other implementation matches §4.8 verbatim)
+
+1. **Prefix convention** `lane:*` (Q-E4-3): spec uses `ratelimit:*` (e.g., `ratelimit:signup`). Lane existing convention uses `lane:*` (e.g., `lane:ai`, `lane:api`). Match Lane convention for cross-cutting prefix consistency. In-line code comment documents.
+2. **Server Action return shape** (Q-E4-5): spec drafted code in §4.8 returns API-route-shaped responses; E4's checkers return `ActionRateLimitResult` for Server Action callers. Surface-boundary adaptation, not regression.
+
+### 4 parking-lot adds (count 136 → 140; no resolutions this commit)
+
+1. **Branches margin growth narrative continued (E1-E4 cumulative)** — close states tracked; resolution criterion +3% buffer; currently +2.15%, needs ~0.85% more.
+2. **Pre-push gap-closure pattern — 2nd instance** after E3 Test 8 (E4 expiry-bug fold-in).
+3. **Runtime-type-drift rule extends** — 4th instance + 1st non-arc-driven catch; discipline-internalization expansion.
+4. **Operational note on parking-lot triage session timing** — pre-launch session between F5 ship and Week 8 GTM; ~1-3h focused work.
+
+### Lint baseline shift
+
+29 → 30 warnings. New `@/db` RLS-gap warning at `app/actions/invites.ts:7` for `acceptInvite` pre-auth audit_log INSERT (no user session yet for invite-accept flow). Same Issue #42 tracked class as the existing 29 warnings. Resolution blocked on RLS umbrella migration scheduled for F-arc pre-customer security sweep.
+
+### Files (E4 arc total)
+
+| File | Commit | Lines |
+|---|---|---|
+| `lib/rate-limit.ts` | `25d7863` | +140 |
+| `app/actions/auth.ts` | `25d7863` | +14 |
+| `app/actions/invites.ts` | `25d7863` | +77/-2 (includes expiry-bug fix-forward) |
+| `test/rate-limit-buckets.test.ts` (NEW) | `25d7863` | +218 |
+
+4 substantive files in 1 commit + 4 docs files in this docs commit. tsc clean throughout. Lint 30 warnings (29 baseline + 1 new RLS-gap class). Build clean. Local 7/7 new tests pass; 217/217 total tests pass; coverage all 4 thresholds clear with substantial margin growth. CI green at `25d7863` (31st run of pre-push CI status check discipline held).
+
+### Phase E 100% complete
+
+| Item | Status | Hash |
+|---|---|---|
+| **E1 — Resend templates** | COMPLETE | `70d0362` |
+| **E2 — cleanup-invites cron** | COMPLETE | `eeadf85` |
+| **E3 — resolve-orphans cron + canon ratchet 16 → 17** | COMPLETE | `7238266` |
+| **E4 — rate limiting** | COMPLETE | this commit |
+
+**4 items shipped across 2 days (May 2 → May 3).** Working rules canon stayed at 17 with multiple in-place empirical strengthenings. Active parking lot grew from 124 (D-Playwright Commit 3 close) to 140 (E4 close).
+
+**F1 (manual QA against §5-§11) unblocked next.** F2-F5 + Week 8 GTM behind F1 per the strict dependency.
+
+### Refs
+
+- Commits: `25d7863`, `[this commit]`
+- Spec: `user-flows-spec.md` §4.8 (lines 538-566 — rate limiting buckets and 429 + audit_log behavior)
+- Working rules: `WORKING-RULES.md` 4 in-place empirical-case strengthenings — Rule 1 (7th application) + CI quality gate inventory sub-bullet (1st post-codification, biggest single-arc growth) + Print runtime types (4th instance + 1st non-arc-driven catch + discipline-internalization expansion) + Re-run full verification (2nd consecutive pre-push gap-closure across E-arc)
+- Roadmap: `DOCS BIG/docs/ROADMAP.md` E4 marked shipped, 4 parking-lot adds, count 136 → 140, F1 unblocked annotation
+
+---
+
 ## 2026-05-03 — E3 ships (resolve-orphans cron) + Working Rule 1 6th post-codification application + CANON RATCHET 16 → 17
 
 E3 closes Phase E's third item with 1 new cron route at `/api/cron/resolve-orphans` + 1 new email wrapper (`sendAutoPromotedToOwnerEmail`) + 1 new test file (8 tests including Test 8 email-failure tolerance addendum) + `vercel.json` schedule entry. Two commits: Commit 1 (`4d07d29`) + this docs sync. **Working Rule 1's 6th post-codification application** — recon confirmed 11 of 15 components already shipped at PART 0. **CI quality gate dimension's 3rd deliberate application** — recon Step 8 projected 9-10 new branches needing 100% coverage; implementation delivered exactly that. **CANON RATCHET 16 → 17** at this commit: CI quality gate dimension codified as new "CI quality gate inventory" sub-bullet under Pre-edit composition discipline (3-instance threshold met across E1 discovery + E2 + E3 deliberate applications).
