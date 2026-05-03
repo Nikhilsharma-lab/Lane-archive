@@ -156,6 +156,112 @@ test.describe("D5 — /signup spec compliance + recovery", () => {
     }
   });
 
+  test("State D — workspace name too long: server-side rejection with spec error (G1, §5.5 row 4)", async ({ page }) => {
+    // F1 d5-batch G1: §5.5 row 4 (workspace name >100 chars).
+    // Two validation tiers exist:
+    //   - Client: <input maxLength={100}> on signup-form.tsx:90
+    //   - Server: orgName.length > 100 → {error: "Workspace name is too long."}
+    //     at app/actions/auth.ts:50-52 (Q-D5-4 lock).
+    // This test verifies the SERVER-side defense-in-depth path by bypassing
+    // HTML5 maxLength via DOM evaluate. Playwright's page.fill() respects
+    // maxLength and would silently truncate to 100 chars, which would never
+    // fire the server's validation gate.
+    const email = suffixedEmail("stateD");
+    const oversizedOrgName = "X".repeat(101);
+
+    await page.goto("/signup");
+
+    await page.fill('input[name="fullName"]', "D5 State D Tester");
+    await page.fill('input[name="email"]', email);
+    await page.fill('input[name="password"]', randomBytes(16).toString("hex"));
+
+    // Bypass HTML5 maxLength via DOM evaluate (sets the value programmatically
+    // beyond the 100-char limit). The action will receive the full 101-char
+    // value and hit the server-side gate.
+    await page.evaluate((value) => {
+      const input = document.querySelector(
+        'input[name="orgName"]',
+      ) as HTMLInputElement;
+      input.value = value;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    }, oversizedOrgName);
+
+    // Confirm the bypass succeeded (input now holds 101 chars)
+    const orgNameValue = await page
+      .locator('input[name="orgName"]')
+      .inputValue();
+    expect(orgNameValue.length).toBe(101);
+
+    await page.click('button[type="submit"]');
+
+    // Server-side error message visible (verbatim from auth.ts:51)
+    await expect(
+      page.getByText("Workspace name is too long."),
+    ).toBeVisible({ timeout: 15000 });
+
+    // Stayed on /signup (no redirect)
+    await expect(page).toHaveURL(/\/signup/);
+
+    // Verify no profile was created (server short-circuited before bootstrap)
+    const profilesCreated = await db
+      .select()
+      .from(profiles)
+      .where(eq(profiles.email, email));
+    expect(profilesCreated).toHaveLength(0);
+  });
+
+  test("State E — weak password: HTML5 minLength enforcement blocks submission (G2, §5.5 row 2)", async ({ page }) => {
+    // F1 d5-batch G2: §5.5 row 2 (password too weak).
+    // Spec wording: "Password must be at least 8 characters (or match
+    // Supabase's policy)". Lane's signup-form.tsx:116 ships HTML5
+    // minLength={8} as the first-line-of-defense — this IS the user-
+    // facing validation path for the typical case.
+    //
+    // This test verifies the client-side HTML5 enforcement: a weak password
+    // cannot make it past form submission. The browser's constraint
+    // validation API blocks submit when an input violates minLength,
+    // showing the native validation tooltip. URL stays at /signup; no
+    // server round-trip; no profile created.
+    //
+    // (Server-side path via Supabase Auth password policy is delegated
+    // implementation detail — could change with Supabase config; not
+    // load-bearing for this assertion.)
+    const email = suffixedEmail("stateE");
+    const weakPassword = "abc"; // 3 chars; well below minLength=8
+
+    await page.goto("/signup");
+
+    await page.fill('input[name="fullName"]', "D5 State E Tester");
+    await page.fill('input[name="orgName"]', "D5 State E Workspace");
+    await page.fill('input[name="email"]', email);
+    await page.fill('input[name="password"]', weakPassword);
+
+    // Click submit — HTML5 minLength={8} on the password input blocks
+    // form submission via constraint validation. The browser shows the
+    // native validation tooltip and prevents the action call.
+    await page.click('button[type="submit"]');
+
+    // Verify the browser blocked submission: URL stays at /signup,
+    // no /dashboard redirect, no auth round-trip.
+    await expect(page).toHaveURL(/\/signup/);
+
+    // Verify the password input is in an invalid state per browser
+    // constraint validation. `:invalid` pseudo-class fires when minLength
+    // isn't met; Playwright's input.evaluate(el => el.validity.tooShort)
+    // reads the constraint validation directly.
+    const passwordTooShort = await page
+      .locator('input[name="password"]')
+      .evaluate((el: HTMLInputElement) => el.validity.tooShort);
+    expect(passwordTooShort).toBe(true);
+
+    // Verify no profile was created (form never submitted)
+    const profilesCreated = await db
+      .select()
+      .from(profiles)
+      .where(eq(profiles.email, email));
+    expect(profilesCreated).toHaveLength(0);
+  });
+
   test("State C — recovery pre-fill from raw_user_meta_data (Q-D5-5 B + C1 middleware fix)", async ({ page }) => {
     // Ghost user: auth.users + metadata stash, NO profile/workspace_members.
     // This is the state ensureBootstrapped recovers (or, in edge cases,
