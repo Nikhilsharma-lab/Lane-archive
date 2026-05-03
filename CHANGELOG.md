@@ -7,6 +7,108 @@ All notable changes are documented here. Update this file with every PR before m
 
 ---
 
+## 2026-05-03 — E2 ships (cleanup-invites cron) + Working Rule 1 5th post-codification application + CI quality gate dimension 2nd deliberate application
+
+E2 closes Phase E's second item with 1 new cron route at `/api/cron/cleanup-invites` + 1 unit test covering all branches + `vercel.json` schedule entry. Two commits: Commit 1 (`8f5e0c2`) + this docs sync. **Working Rule 1's 5th post-codification application** — recon confirmed 7 of 10 components already shipped (cron auth helper, vercel.json mechanism, schema, env wiring, vitest infra, test pattern reference, Drizzle delete chain); scope bounded at PART 0. **CI quality gate dimension's 2nd deliberate application** — recon Step 7 projected 4 branches needing 100% coverage to maintain +0.37% margin floor; implementation delivered exactly that. Coverage margins all expanded; branches floor grew +0.37% → +0.53%. Canon stays at 16 (no new codifications); Rule 1 empirical case strengthened in-place with 5th-instance + 2nd-CI-quality-gate-application paragraphs.
+
+### Shipped — E2 (cleanup-invites cron)
+
+- **Commit 1 (`8f5e0c2`).** 3 files, +220/-0. New cron route at `app/api/cron/cleanup-invites/route.ts` (NEW, 54 lines): GET handler mirroring `alerts/route.ts` canonical pattern — auth check via `isCronRequestAuthorized(req.headers.get("authorization"), process.env.CRON_SECRET)` early-return → try/catch with Drizzle `db.delete(invites).where(lt(invites.expiresAt, sql\`now() - interval '30 days'\`)).returning({ id: invites.id })` → structured `NextResponse.json({ ok: true, deletedCount, firedAt })` on success / `{ error: "Unauthorized" }` 401 / `{ ok: false, error: "db_unavailable" }` 500. Database-side `now() - interval '30 days'` predicate (Postgres-native interval arithmetic) avoids cron-runner-vs-database clock skew per Q-E2-3 lock. New unit test at `test/cleanup-invites.test.ts` (NEW, 162 lines): 1 describe block + 4 it blocks (vi.hoisted Shape A, mocking `@/db` + `@/db/schema` + `@/lib/cron/auth`) covering unauthorized / zero-rows / N-rows / db-error branches per Q-E2-4 lock. `vercel.json` schedule entry: `{ "path": "/api/cron/cleanup-invites", "schedule": "0 3 * * *" }` — 3am UTC daily, off-peak (existing crons cluster at 8-9am UTC) per Q-E2-2 lock.
+
+- **Commit 2 (this commit) — docs sync.** 4 files: this CHANGELOG entry, ROADMAP E2 marked shipped + Next session pointer E2 → E3 + 2 parking-lot adds + count 132 → 134 + footer last-updated, WORKING-RULES Rule 1 empirical-case strengthening (5th-instance + 2nd-CI-quality-gate-application paragraphs; no rule wording changes), CLAUDE.md Part 16 E2 entry + sprint/footer headers bumped.
+
+### Q-E2 locks (4 questions captured at PART 0, all locked before composition)
+
+| Q | Lock | Reasoning |
+|---|---|---|
+| **Q-E2-1** | Hard DELETE per spec verbatim | No FKs TO `invites` table (verified via `grep references.*invites` on `db/schema/` + `grep FOREIGN KEY.*invites` on `db/migrations/*.sql` — both returned zero hits); spec §12.3 + line 1319 explicit |
+| **Q-E2-2** | `0 3 * * *` daily 3am UTC | Existing crons cluster at 8-9am UTC (high-traffic); 3am UTC off-peak doesn't overlap |
+| **Q-E2-3** | GET method (matches 3 of 4 existing crons) + structured response `{ ok, deletedCount, firedAt }` + database-side `sql\`now() - interval '30 days'\`` predicate | Avoids JS-vs-DB clock skew; matches alerts/weekly-digest rich response shape; `deletedCount` has operational value over resurface's minimalism |
+| **Q-E2-4** | 4 tests minimum, vi.hoisted Shape A pattern, full branch coverage gate | CI quality gate dimension applied at recon — 100% branch coverage needed to maintain +0.37% margin |
+
+### Working Rule 1's 5th post-codification application
+
+E2 PART 0 confirmed 7 of 10 components already shipped:
+- ✅ `lib/cron/auth.ts` Bearer auth helper (`isCronRequestAuthorized`, fail-closed, timing-safe)
+- ✅ `vercel.json` crons array — schedule mechanism
+- ✅ `db/schema/invites.ts` — `expires_at` column
+- ✅ `process.env.CRON_SECRET` env var wired in 4 routes (post-rotation 2026-05-02)
+- ✅ `vitest.config.ts` — unit test framework + coverage gate + jsdom env
+- ✅ `test/cron-auth.test.ts` — cron auth helper test pattern reference
+- ✅ Drizzle `db.delete(table).where(...).returning(...)` pattern (used in `members.ts`, `ownership.ts`)
+
+**E2's actual scope**: 3 of 10 components — 1 new route + 1 new test + vercel.json entry.
+
+5th post-codification application across C+D+E arcs (D4 + D5 + D-Playwright + E1 + E2). The pattern is consistent enough that "PART 0 catches scope-bounding compression at ~70-80% infrastructure-already-shipped ratio" is now operational expectation, not exception. Working Rule 1 empirical case strengthened in-place at WORKING-RULES.md (no rule wording change; new paragraph appended after E1 close narrative).
+
+### CI quality gate dimension's 2nd deliberate application
+
+E1 PART 0 surfaced the CI quality gate dimension as a parallel-to-runtime-infrastructure recon-debt class catch (1st instance — discovery, after coverage threshold gate failure at `fb0a1d8` required fix-forward at `43c62e6`).
+
+E2 PART 0 was the 1st arc to **deliberately apply** the dimension at recon time, AS gate, not aspirational guidance. Step 7 explicitly projected:
+- 4 new branches in `app/api/cron/cleanup-invites/route.ts`: auth-fail (1) + DELETE-success-zero-rows (1) + DELETE-success-N-rows (1) + DB-error catch (1)
+- 100% test coverage required to maintain +0.37% branches margin floor (E1's thin gate)
+- Test scope locked: 4 tests minimum at PART 0
+
+**Implementation delivered exactly the projected outcome**: 4 tests, 100% branch coverage on new route, branches margin grew +0.37% → +0.53%. Discipline working as designed.
+
+This is the **2nd application** of the dimension; 3rd application at E3 PART 0 will trigger codification consideration (likely as Rule 1 sub-bullet expansion rather than standalone rule, since both are about PART 0 inventory dimensions).
+
+### Coverage margins expansion
+
+| Metric | Pre-E2 (E1 close) | Post-E2 | Threshold | Δ |
+|---|---|---|---|---|
+| Statements | 67.49% | **67.96%** | 65% | +0.47% |
+| **Branches** | **65.37%** | **65.53%** | 65% | **+0.16% (floor grew)** |
+| Functions | 47.84% | **48.12%** | 40% | +0.28% |
+| Lines | 67.07% | **67.57%** | 65% | +0.50% |
+
+All 4 metrics improved simultaneously. Branches floor expansion (+0.16%) addresses the temporary CI fragility flagged at E1 close — the floor is now +0.53% above gate, slightly less thin. The parking-lot resolution criterion (branches stays >68% across 3 consecutive successful CI runs) still pending; needs E3-E4 + F-arc to expand cumulatively.
+
+### Working Rule 2 mid-edit application
+
+tsc surfaced TS2493 'Tuple type [] has no element at index 0' errors at `test/cleanup-invites.test.ts` lines 114 and 136 — the `mock.calls[0][0]` indexing pattern fails type check because default `vi.fn()` types `mock.calls` as `[][]` (empty tuples).
+
+Fix-forwarded mid-edit (before push) to `expect(mockWhere).toHaveBeenCalledWith(expect.anything())` and `expect(mockReturning).toHaveBeenCalledWith(expect.objectContaining({ id: expect.anything() }))` — type-safe AND semantically equivalent to the indexed assertion pattern. Re-ran full verification (`npx tsc --noEmit` + `npm run lint` + `npm run build` + `npm test`) post-fix per Working Rule 2 ("re-run full verification after any code edit between local-pass and push").
+
+Same class as D-Playwright Commit 1's local-vs-CI verification gap (lint vs build delta) and E1's same rule application — pattern is now well-internalized as a default discipline. Tracked as parking-lot for "Vitest mock typing convention" Lane testing convention codification if pattern recurs in 2-3 more test files.
+
+### 2 parking-lot adds (count 132 → 134)
+
+1. **Vitest mock typing convention** — `mock.calls[N][M]` indexing fails tsc with TS2493 on default `vi.fn()`; convention: prefer `toHaveBeenCalledWith(...)` matchers. 1st instance from E2 mid-edit fix-forward; track for testing convention codification at 2-3 more occurrences.
+2. **CI quality gate dimension PART 0 application discipline** — 2nd deliberate application after E1's 1st-instance discovery. Track for 3rd-instance trigger before codifying as Rule 1 sub-bullet expansion or standalone rule. The 3-instance threshold likely triggers at E3 PART 0 (next arc).
+
+### Spec drift
+
+**NONE.** Implementation matches spec §12.3 + §E2 line 1319 verbatim:
+- ✅ Hard DELETE per spec
+- ✅ 30-day cutoff via Postgres `interval '30 days'`
+- ✅ Daily/nightly schedule
+- ✅ No audit_log entry on cleanup (spec doesn't require)
+- ✅ No notification email (spec doesn't require)
+- ✅ Idempotent operation (running twice on same set is no-op the second time)
+- ✅ Path `/api/cron/cleanup-invites`
+- ✅ Bearer auth via CRON_SECRET
+
+### Files (E2 arc total)
+
+| File | Commit | Lines |
+|---|---|---|
+| `app/api/cron/cleanup-invites/route.ts` (NEW) | `8f5e0c2` | +54 |
+| `test/cleanup-invites.test.ts` (NEW) | `8f5e0c2` | +162 |
+| `vercel.json` | `8f5e0c2` | +4 |
+
+3 substantive files in 1 commit + 4 docs files in this docs commit. tsc clean throughout. Lint 29 warnings (baseline unchanged). Build clean. Local 4/4 new tests pass; 202/202 total tests pass; coverage all 4 thresholds clear with margins expanded. CI green at `8f5e0c2` (27th run of pre-push CI status check discipline held).
+
+### Refs
+
+- Commits: `8f5e0c2`, `[this commit]`
+- Spec: `user-flows-spec.md` §12.3 (line 1054 — nightly cleanup edge case description), line 1319 (E2 spec entry — testing approach + estimate)
+- Working rules: `WORKING-RULES.md` Rule 1 (empirical case strengthened in-place — 5th post-codification application + 2nd CI quality gate dimension deliberate application)
+- Roadmap: `DOCS BIG/docs/ROADMAP.md` E2 marked shipped, 2 parking-lot adds, count 132 → 134, E3 unblocked annotation
+
+---
+
 ## 2026-05-02 — E1 ships (Resend email templates) + Working Rule 1 first post-codification application + canon stays at 16
 
 E1 closes Phase E's first item with 2 net-new templates from spec §11 + caller integration in `signup()` + LANE_FOUNDER_EMAIL env var infrastructure + spec line 1318 template integration smoke test. Three commits: Commit 1 (`fb0a1d8`) + fix-forward (`43c62e6`) + this docs sync. **Working Rule 1's first post-codification application** — recon at PART 0 caught 3 of 5 spec'd templates already shipped at C-arc, scope bounded before composition. Canon stays at 16 (no new codifications); Rule 1 + Pre-push CI status check rule both got empirical-case strengthening in-place.

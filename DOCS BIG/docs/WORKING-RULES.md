@@ -408,6 +408,30 @@ fix-forward (`43c62e6`) was clean but avoidable. Tracked as parking-
 lot item for 3rd-instance trigger before codifying as Rule 1 sub-
 bullet expansion.
 
+Empirical case strengthening (E2 close, 2026-05-03): 5th
+post-codification application. PART 0 confirmed 7 of 10 components
+already shipped (`lib/cron/auth.ts` Bearer auth helper, `vercel.json`
+schedule mechanism, `db/schema/invites.ts` with `expires_at` column,
+`CRON_SECRET` env wiring post-rotation, vitest infrastructure,
+`test/cron-auth.test.ts` test pattern reference, Drizzle delete chain
+pattern). E2's actual scope: 1 new route + 1 new test + `vercel.json`
+schedule entry. Estimate ~1h held; actual ~45-60 min including push +
+CI verification. Pattern is consistent enough across 5 post-codification
+applications (D4 + D5 + D-Playwright + E1 + E2) that "PART 0 catches
+scope-bounding compression at ~70-80% infrastructure-already-shipped
+ratio" is now operational expectation, not exception.
+
+The **CI quality gate dimension** was applied at recon Step 7 (2nd
+deliberate application after E1 PART 0's 1st-instance discovery).
+Recon explicitly projected 4 branches needing 100% coverage to maintain
+the +0.37% margin floor; implementation delivered exactly that.
+Branches margin grew +0.37% → +0.53% (+0.16% improvement); all 4
+metrics expanded their margins simultaneously. The discipline is
+working: PART 0 inventories coverage thresholds AND projects test
+coverage impact AS gate, not aspirational guidance. Test scope is
+gate-aware at composition time. Track for 3rd-instance trigger before
+codifying as Rule 1 sub-bullet expansion or standalone rule.
+
 **Route-group revalidatePath verification.** When introducing the
 first `revalidatePath()` call in a server action, verify the path
 corresponds to an actual rendered route by checking the file tree —
