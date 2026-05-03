@@ -317,6 +317,28 @@ export async function acceptInvite(token: string, formData: FormData) {
     };
   }
 
+  // §7.2: emit invite.accept.succeeded audit on success path. Mirrors
+  // Lane's single-event-per-call policy (codified at C2/C3/C4 + d1-batch
+  // G6-A precedent for invite.created); the spec's .attempted variant
+  // is intentionally omitted — documented spec drift consistent with
+  // member.{self,admin}_remove.* triplets shipped at C4.
+  // Fire-and-forget via .catch() per E4 + d1-batch precedent: invite
+  // already accepted; audit failure shouldn't bubble back to user.
+  await db
+    .insert(auditLog)
+    .values({
+      workspaceId: result.orgId,
+      actorUserId: userId,
+      eventType: "invite.accept.succeeded",
+      eventData: {
+        invite_email: email,
+        functional_role: invite.role,
+      },
+    })
+    .catch((err) => {
+      console.error("[invite.accept.succeeded] audit_log insert failed:", err);
+    });
+
   revalidatePath("/dashboard");
   redirect("/dashboard");
 }

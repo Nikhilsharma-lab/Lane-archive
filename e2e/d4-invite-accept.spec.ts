@@ -25,8 +25,13 @@
 
 import { test, expect } from "@playwright/test";
 import { db } from "@/db";
-import { invites } from "@/db/schema";
-import { eq } from "drizzle-orm";
+import {
+  auditLog,
+  invites,
+  profiles,
+  workspaceMembers,
+} from "@/db/schema";
+import { and, eq } from "drizzle-orm";
 import { randomBytes } from "crypto";
 import {
   createTestUser,
@@ -88,6 +93,122 @@ test.describe("D4 — /invite/[token] page-level pre-detection", () => {
     ).toBeVisible();
   });
 
+  test("Path A FULL — new user submits invite-accept form, lands on /dashboard, audit fires (G7+G8)", async ({ page }) => {
+    // F1 d4-batch G7+G8: §7.2 full submit flow + invite.accept.succeeded
+    // audit. Replaces deferred D4 close note ("D5 State A covers full
+    // submit + redirect"); §7.2's specific submit-via-invite-token flow
+    // is materially different from D5's signup-from-scratch and warrants
+    // independent end-to-end verification.
+    const email = inviteEmail("pathA-full");
+    const password = `Pa${randomBytes(8).toString("hex")}1!`; // 8+ chars + uppercase + number + special
+    const { id: inviteId, token } = await createTestInvite({
+      workspaceId: inviterWorkspace.orgId,
+      email,
+      role: "designer",
+      invitedById: inviter.user.id,
+    });
+
+    let createdUserId: string | null = null;
+    try {
+      // Sign-out is the default state for a fresh browser context
+      await page.goto(`/invite/${token}`);
+
+      // G7: form renders (preserved from Path A render-only test)
+      await expect(page.getByLabel("Full name")).toBeVisible();
+      await expect(page.getByLabel("Email")).toHaveValue(email);
+
+      // G7: full submit flow.
+      // Submit button text interpolates orgName: "Join {orgName}".
+      // Per beforeEach orgName = "D4 Inviter Workspace".
+      await page.fill("input#invite-fullName", "D4 Path A Full Invitee");
+      await page.fill("input#invite-password", password);
+      await page.click('button[type="submit"]:has-text("Join")');
+
+      // G7: post-submit redirect to /dashboard. acceptInvite does:
+      // signUp → signInWithPassword → acceptInviteMembership RPC →
+      // audit insert → revalidatePath → redirect. Total round-trip
+      // can take 5-10s; 20s timeout for CI headroom (D5 State A uses
+      // 15s; this path has more DB writes).
+      await page.waitForURL(/\/dashboard/, { timeout: 20000 });
+
+      // G7 Write 1: profiles row exists for new email
+      const newProfiles = await db
+        .select()
+        .from(profiles)
+        .where(eq(profiles.email, email));
+      expect(newProfiles).toHaveLength(1);
+      const newProfile = newProfiles[0];
+      createdUserId = newProfile.id;
+
+      // G7 Write 2: workspace_members row created with invited role
+      const memberships = await db
+        .select()
+        .from(workspaceMembers)
+        .where(
+          and(
+            eq(workspaceMembers.userId, newProfile.id),
+            eq(workspaceMembers.workspaceId, inviterWorkspace.orgId),
+          ),
+        );
+      expect(memberships).toHaveLength(1);
+      // accept_invite_membership RPC writes role='member' on workspace_
+      // members per migration 0011 § 4.1.2; the functional role
+      // ('designer') is stored on profiles.role, not workspace_members.
+      expect(memberships[0].role).toBe("member");
+      expect(newProfile.role).toBe("designer");
+
+      // G7 Write 3: invites row updated with acceptedAt
+      const acceptedInvites = await db
+        .select()
+        .from(invites)
+        .where(eq(invites.id, inviteId));
+      expect(acceptedInvites).toHaveLength(1);
+      expect(acceptedInvites[0].acceptedAt).not.toBeNull();
+
+      // G8 Write 4: invite.accept.succeeded audit event (G7-A path —
+      // emission added in this batch at app/actions/invites.ts).
+      // Single-event-per-call policy (C2/C3/C4 codification); .attempted
+      // variant intentionally omitted per documented spec drift.
+      const auditRows = await db
+        .select()
+        .from(auditLog)
+        .where(
+          and(
+            eq(auditLog.workspaceId, inviterWorkspace.orgId),
+            eq(auditLog.eventType, "invite.accept.succeeded"),
+            eq(auditLog.actorUserId, newProfile.id),
+          ),
+        );
+      expect(auditRows).toHaveLength(1);
+      expect(auditRows[0].eventData).toMatchObject({
+        invite_email: email,
+        functional_role: "designer",
+      });
+    } finally {
+      // Cleanup ordering: audit_log rows reference workspace; cleanupTest
+      // User cascades workspace_members + project_members via profile
+      // delete, but does NOT cascade audit_log. Drop audit rows first to
+      // avoid leaving orphaned audit referencing the cleaned-up workspace.
+      // (FK isn't enforced ON DELETE CASCADE on audit_log; explicit
+      // cleanup for hygiene + future-proofing if FK is tightened.)
+      if (createdUserId) {
+        await db
+          .delete(auditLog)
+          .where(eq(auditLog.actorUserId, createdUserId));
+        await cleanupTestUser(createdUserId);
+      }
+    }
+  });
+
+  // F1 d4-batch G16 deferral note: §7.3 invite.accept.blocked_duplicate_user
+  // audit event NOT asserted here. Sub-path B detection is page-render-time
+  // (not action-call-time); audit emission would require either page-level
+  // emission (unusual pattern — Lane's audit emissions live in server actions,
+  // not server components) or a different scenario covering action-level
+  // duplicate detection (signed-out user submits form with already-registered
+  // email → acceptInvite hits "already registered" BLOCK path). Deferred to
+  // pre-launch triage where the architectural choice can be made with full
+  // context. Path B test below verifies the blocked-render UI only.
   test("Path B — existing Lane user blocked (spec §7.3 Philosophy A)", async ({ page }) => {
     const existing = await createTestUser({ fullName: "D4 Existing" });
     const existingWorkspace = await createTestWorkspace(existing.user.id, {
@@ -189,6 +310,30 @@ test.describe("D4 — /invite/[token] page-level pre-detection", () => {
 
       // Spec §7.4 prompt phrasing
       await expect(page.getByText(/sign up with/i)).toBeVisible();
+
+      // F1 d4-batch G14: §7.4 Sign-out click + post-render verification.
+      // InviteEmailMismatch.handleSignOut calls supabase.auth.signOut()
+      // then router.refresh() — does NOT redirect to /login. After refresh
+      // the server component re-renders /invite/[token] with no session
+      // and falls through to InviteSignupForm (Sub-path A). G14 verifies
+      // (a) the sign-out completes (button transitions out of pending) +
+      // (b) the page transitions to InviteSignupForm + (c) session is
+      // genuinely cleared (protected route bounces to /login).
+      await page.getByRole("button", { name: "Sign out" }).click();
+
+      // After router.refresh, InviteSignupForm renders. The Email input
+      // is the canonical Sub-path A signal — it's pre-filled with the
+      // invite email and readonly per §7.2.
+      const inviteSignupEmail = page.getByLabel("Email");
+      await expect(inviteSignupEmail).toBeVisible({ timeout: 10000 });
+      await expect(inviteSignupEmail).toHaveValue(inviteTargetEmail);
+      await expect(inviteSignupEmail).toHaveAttribute("readonly", "");
+
+      // Verify session is genuinely cleared by attempting a protected
+      // route. Without a session, /dashboard middleware redirects to
+      // /login (the standard Lane auth gate behavior).
+      await page.goto("/dashboard");
+      await page.waitForURL(/\/login/, { timeout: 10000 });
     } finally {
       await cleanupTestUser(sessionUser.user.id);
     }
