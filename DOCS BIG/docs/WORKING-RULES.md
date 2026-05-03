@@ -386,6 +386,28 @@ implementation of the arc's surface.
 Rule established 2026-05-02 (D-Playwright Commit 3) after the third
 independent instance.
 
+Empirical case strengthening (E1 close, 2026-05-02): 4th instance,
+**first post-codification application**. E1 PART 0 recon found 3 of 5
+spec'd templates already shipped (`inviteEmail` at C1, `ownership
+TransferredEmail` at C3, `memberRemovedEmail` at C4). E1's scope was
+confirmed bounded at recon time (~10 min investment), preventing
+1.5-2h of redundant work that would have surfaced during build. The
+rule's value: catch "looks-from-scratch but isn't" arcs at PART 0,
+before composition starts. Working in practice as designed — the
+canon's first post-codification proof of empirical value.
+
+Scope expansion observation (E1 close, 2026-05-02): the rule's
+codified wording covers **runtime infrastructure inventory**. E1
+surfaced a parallel dimension — **CI quality gates** (coverage
+thresholds, lint baselines, branch protection rules) — that PART 0
+should also inventory. E1 Commit 1 (`fb0a1d8`) shipped functional
+code that broke CI on the coverage threshold gate; the gate wasn't
+inventoried at PART 0 because the rule's wording focused on what
+exists in the codebase, not what gates the codebase. Recovery via
+fix-forward (`43c62e6`) was clean but avoidable. Tracked as parking-
+lot item for 3rd-instance trigger before codifying as Rule 1 sub-
+bullet expansion.
+
 **Route-group revalidatePath verification.** When introducing the
 first `revalidatePath()` call in a server action, verify the path
 corresponds to an actual rendered route by checking the file tree —
@@ -692,6 +714,22 @@ fast (~1s) with machine-readable JSON output. Critical caveat: PR #73
 failing since April 23 due to Migration 0014's auth.uid() not in CI
 stub) — the pre-push check would have caught this if the discipline
 had existed earlier. B3, B4, and C1 all merged through silent failure
+
+Empirical strengthening (E1 fix-forward, `43c62e6`, 2026-05-02): 24th
+run of pattern was the **first time HEAD was expected RED**. Discipline
+applied a nuance not visible in earlier runs: "verify the failure
+mode matches diagnosis before assuming the staged change fixes it."
+At fb0a1d8 (E1 Commit 1) CI failed on the coverage threshold gate —
+matching the diagnosis that lib/email/templates.ts had been at 0%
+coverage and adding +91 lines pushed the global aggregate below 65%.
+Pre-push check at the fix-forward confirmed the failure mode was
+still "coverage gate" (not a transient flake or a different test
+regression) before authorizing the push. If the failure mode had
+shifted (e.g., a new test regression had landed alongside), pushing
+the fix-forward would have masked the original issue. Rule's value
+extends beyond "is HEAD green?" to "does HEAD's red state match what
+this push is supposed to fix?" — distinguishes _push to fix_ from
+_investigate before any push_.
 before the discipline was codified.
 
 ## Commit discipline

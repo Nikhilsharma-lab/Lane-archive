@@ -7,6 +7,89 @@ All notable changes are documented here. Update this file with every PR before m
 
 ---
 
+## 2026-05-02 — E1 ships (Resend email templates) + Working Rule 1 first post-codification application + canon stays at 16
+
+E1 closes Phase E's first item with 2 net-new templates from spec §11 + caller integration in `signup()` + LANE_FOUNDER_EMAIL env var infrastructure + spec line 1318 template integration smoke test. Three commits: Commit 1 (`fb0a1d8`) + fix-forward (`43c62e6`) + this docs sync. **Working Rule 1's first post-codification application** — recon at PART 0 caught 3 of 5 spec'd templates already shipped at C-arc, scope bounded before composition. Canon stays at 16 (no new codifications); Rule 1 + Pre-push CI status check rule both got empirical-case strengthening in-place.
+
+### Shipped — E1 (Resend email templates)
+
+- **Commit 1 (`fb0a1d8`).** 6 files, +184/-1. Two net-new templates in `lib/email/templates.ts`: `autoPromotedToOwnerEmail` ({subject, html} shape per Q-E1-4; spec §12.5 verbatim body "previous owner left Lane / promoted because longest-serving admin" + personalization wrapper; no caller in E1 — E3 cron will consume) + `signupNotificationEmail` ({subject, html} shape; subject "New Lane signup: {email} ({orgName})"; body table with email/fullName/orgName/signedUpAt/emailDomain per Q-E1-5 lock; founder reaches out personally for first 50 users per Week 8 GTM). New `sendSignupNotificationEmail` wrapper in `lib/email/index.ts` using **`sendEmail` chokepoint** (NOT `!resend` early-return like `sendFigmaDriftEmail` + `sendWeeklyDigestEmail`) so test capture works uniformly. Caller integration in `app/actions/auth.ts`: `void sendSignupNotificationEmail({...})` fire-and-forget after audit_log insert, before `revalidatePath`. `LANE_FOUNDER_EMAIL` env var per Q-E1-1 lock — wrapper no-ops with console.log when unset; production deploy will set it; CI uses sentinel `founder@e2e.lane.test` (added to `.github/workflows/ci.yml` e2e job env block, beyond original prompt scope, so CI fully exercises the new assertion path). E2E extension at `e2e/d5-signup.spec.ts` State A: 6 expect() assertions on captured email (template_name, subject contains email + orgName, body contains fullName + email + orgName), gated on `ENABLE_TEST_EMAIL_CAPTURE` + `LANE_FOUNDER_EMAIL` env vars.
+
+- **Fix-forward (`43c62e6`).** 1 file, +246. Spec line 1318 explicitly required "a single integration test that calls each template with sample data and asserts the output contains the right substitutions. Smoke test, not comprehensive." Commit 1's prompt leaned on the e2e D5 State A extension as primary smoke; the template-level unit smoke required by spec was missed. CI red at `fb0a1d8` surfaced the gap via the coverage threshold gate (`lib/email/templates.ts` had been at 0% coverage since C-arc; +91 lines pushed global aggregate below 65% threshold for first time). Fix-forward ships `test/email-templates.test.ts` (NEW, 246 lines): 1 describe block + 15 it blocks (13 templates × 1 each + weeklyDigestEmail × 2 for isFirstDigest branches + handoffEmail × 2 for figmaUrl truthy/null). Sentinel `_X9` suffix throughout to ensure assertions only pass via real parameter substitution. Coverage results: statements 63.54% → **67.49%** (gate 65%), branches 61.5% → **65.37%** (gate 65%, thin margin +0.37%), functions 38.17% → **47.84%** (gate 40%), lines 62.94% → **67.07%** (gate 65%). `lib/email/templates.ts` lifted 0% → 100% lines/functions, 53.33% branches (full switch arm coverage deferred per spec's "smoke test, not comprehensive" intent). 198/198 unit tests pass (was 183 baseline + 15 new). Structurally completes E1 Commit 1's spec-mandated test scope, not patching a defect.
+
+- **Commit 2 (this commit) — docs sync.** 4 files: this CHANGELOG entry, ROADMAP E1 marked shipped + Next session pointer E1 → E2 + 8 parking-lot adds + count 124 → 132 + footer last-updated, WORKING-RULES Rule 1 + Pre-push CI status check empirical-case strengthening (no rule wording changes), CLAUDE.md Part 16 E1 entry + sprint/footer headers bumped.
+
+### Q-E1 locks (5 questions captured at PART 0, all locked before composition)
+
+| Q | Lock | Where it shows up |
+|---|---|---|
+| **Q-E1-1** | `LANE_FOUNDER_EMAIL` env var; if unset, `sendSignupNotificationEmail` skips with console.log; **no fallback to `EMAIL_FROM`** (semantically wrong: `EMAIL_FROM` is sender, not recipient) | wrapper in `lib/email/index.ts`; `.env.example` + `.env.local` + CI env block |
+| **Q-E1-2** | Accept `inviteEmail` spec drift (§6.4 richer body) as-shipped; parking-lot for post-launch UX iteration | parking-lot (8th add this commit); test asserts current behavior via comment |
+| **Q-E1-3** | No plain-text fallback in E1; parking-lot Lane-wide deliverability hardening | parking-lot (9th add); combined arc with Q-E1-4 |
+| **Q-E1-4** | New templates use `{subject, html}` shape; existing 9 string-return templates unchanged; full refactor parking-lotted alongside Q-E1-3 | both new templates ship `{subject, html}`; existing 9 untouched |
+| **Q-E1-5** | `signup_notification` copy locked (subject + body table fields enumerated) | template body matches lock exactly |
+
+### Working Rule 1's first post-codification application
+
+D-Playwright Commit 3 (`686b1e4`, 2026-05-02 earlier today) codified Rule 1: "Recon-finding-of-already-shipped-infrastructure." E1 PART 0 was the **first arc to apply the rule post-codification**.
+
+**Outcome**: PART 0 grep + file-tree pass surfaced that 3 of 5 spec'd templates were already shipped (`inviteEmail` at C1, `ownershipTransferredEmail` at C3, `memberRemovedEmail` at C4). E1's effective scope reduced from "build 5 templates + caller integration + smoke test" to "build 2 net-new templates + signup_notification caller integration + LANE_FOUNDER_EMAIL env infra + spec line 1318 smoke." The recon investment was ~10 min; the catch saved ~1.5-2h of redundant build work that would have surfaced during composition.
+
+**Empirical proof**: rule works as designed in practice. Logged in `WORKING-RULES.md` Rule 1 empirical-case section (no wording change to rule body; new paragraph appended).
+
+### Recon-debt class expansion: CI quality gate dimension (1st instance)
+
+Working Rule 1's codified wording covers **runtime infrastructure inventory** (existing actions, components, routes, schema). E1 surfaced a **parallel dimension**: **CI quality gates** (coverage thresholds, branch protection rules, lint baselines) that aren't part of the codebase's runtime surface but DO gate "shippable."
+
+**Specifically**: E1 PART 0 Step 4 inventoried test infrastructure (sent_emails capture, e2e helpers, env vars) — but didn't surface vitest's coverage thresholds in `vitest.config.ts`. Result: Commit 1 (`fb0a1d8`) shipped functional code that broke CI on the coverage gate; recovery via fix-forward was clean but avoidable.
+
+**Tracked**: as parking-lot item (1st instance of CI quality gate dimension); 3rd-instance trigger before codifying as Rule 1 sub-bullet expansion.
+
+### Recon-debt class expansion: spec testing intent verification (2nd instance)
+
+E1 spec line 1318 explicitly required "a single integration test that calls each template with sample data and asserts the output contains the right substitutions." E1 Commit 1 prompt's Step 6 (smoke test) leaned on extending `e2e/d5-signup.spec.ts` State A as the primary smoke; the template-level unit smoke required by spec was missed.
+
+**1st instance** was D-Playwright Commit 1's global-setup architectural mismatch (spec model: two-tier fixtures for pg-tap + Playwright; original prompt: single-tier auth fixture). **2nd instance**: E1 Commit 1's Step 6 vs spec line 1318 testing intent.
+
+**Tracked**: parking-lot for 3rd-instance trigger before codifying as Working Rule sub-bullet — "Verify spec testing intent matches Commit prompt's testing approach before composing tests."
+
+### Pre-push CI status check rule's empirical strengthening
+
+24th run of the discipline (E1 Commit 1 fix-forward push at `43c62e6`) was **first time HEAD was expected RED**. Pattern's nuance applied correctly: "verify the failure mode matches diagnosis before assuming the staged change fixes it." At `fb0a1d8`, CI failed on coverage threshold (matched diagnosis); pre-push at fix-forward confirmed the failure mode was still "coverage gate" before pushing. If failure mode had shifted (e.g., a new test regression had landed alongside), pushing the fix-forward would have masked the original issue.
+
+Rule's value extends beyond "is HEAD green?" to "does HEAD's red state match what this push is supposed to fix?" — distinguishes _push to fix_ from _investigate before any push_. Logged in `WORKING-RULES.md` (no wording change to rule body; new paragraph appended).
+
+### Operational secret rotation discipline
+
+Rule of thumb established and applied at E1 close: any secret that surfaces in AI session context gets rotated regardless of whether it left the session. Triggered today during E1 Commit 1 pre-flight reads on `.env.local`: `RESEND_API_KEY` value surfaced twice in Claude Code's session context (grep on `.env.local` line 10 + narrow Read for Edit anchor at line 11), and `CRON_SECRET` value surfaced once (narrow Read of lines 9-13 included line 14). Per CLAUDE.md Part 19 secret-handling rule, both rotated.
+
+**Status**: rotated 2026-05-02 in both `.env.local` (Lane Dev) and Vercel production environment. Verified by user.
+
+**Future application**: any AI-tool session that touches `.env.local` or any env-var-bearing file should treat all surfaced secrets as compromised and rotate after session end. Pattern: AI sessions read `.env.local` for landmarks → values enter context → rotation required. Tracked as ongoing operational discipline (parking-lot, not a working rule — operational, not engineering discipline).
+
+### Files (E1 arc total)
+
+| File | Commit | Lines |
+|---|---|---|
+| `lib/email/templates.ts` | `fb0a1d8` | +91 |
+| `lib/email/index.ts` | `fb0a1d8` | +45 |
+| `app/actions/auth.ts` | `fb0a1d8` | +12 |
+| `.env.example` | `fb0a1d8` | +5 |
+| `.github/workflows/ci.yml` | `fb0a1d8` | +6 |
+| `e2e/d5-signup.spec.ts` | `fb0a1d8` | +26 |
+| `test/email-templates.test.ts` (NEW) | `43c62e6` | +246 |
+
+7 substantive files across 2 commits + 4 docs files in this docs commit. tsc clean throughout. Lint 29 warnings (baseline unchanged). Build clean. Local 198/198 unit tests pass; 3/3 D5 e2e tests pass with new email-capture path exercised end-to-end. CI green at `43c62e6` (25th run of pre-push CI status check discipline held).
+
+### Refs
+
+- Commits: `fb0a1d8`, `43c62e6` (fix-forward), `[this commit]`
+- Spec: `user-flows-spec.md` §6.4 (invite), §9.7 (ownership), §11.4 (member-removed), §12.5 (auto-promoted), §4.8/§5 (signup notification), line 1318 (E1 testing intent)
+- Working rules: `WORKING-RULES.md` Rule 1 (empirical case strengthened in-place — first post-codification application + scope-expansion observation) + Pre-push CI status check (empirical case strengthened in-place — 24th-run nuance: verify failure mode matches diagnosis)
+- Roadmap: `DOCS BIG/docs/ROADMAP.md` E1 marked shipped, 8 parking-lot adds, count 124 → 132, E2 unblocked annotation
+
+---
+
 ## 2026-05-02 — Issue triage session: postcss bump (#83) + audit thread closed (#39) + uuid alert dismissed
 
 Housekeeping pass on the 10-issue open backlog. Three resolutions landed; six items remain blocked on owner-only actions (Vercel/Supabase UI) or the #64 reconciliation chokepoint.
