@@ -1,6 +1,11 @@
 import { Resend } from "resend";
 import postgres from "postgres";
-import { figmaDriftEmail, signupNotificationEmail, weeklyDigestEmail } from "./templates";
+import {
+  autoPromotedToOwnerEmail,
+  figmaDriftEmail,
+  signupNotificationEmail,
+  weeklyDigestEmail,
+} from "./templates";
 
 // Belt and suspenders: refuse to load the module if misconfigured.
 // NODE_ENV=production with ENABLE_TEST_EMAIL_CAPTURE=true is a
@@ -200,5 +205,38 @@ export async function sendSignupNotificationEmail(params: {
     subject,
     html,
     templateName: "signup_notification",
+  });
+}
+
+/**
+ * Notify the auto-promoted admin when an orphaned workspace's resolve-orphans
+ * cron promotes them to owner (spec §12.5). Recipient is the promoted admin's
+ * email — passed as a param (NOT read from env), since recipient varies per
+ * promotion event. Caller is responsible for looking up the email from
+ * profiles table before invoking this wrapper.
+ *
+ * Pattern note: routes through the sendEmail chokepoint (NOT a direct Resend
+ * call) so test capture works uniformly. Explicit choice to avoid the !resend
+ * early-return drift used by sendFigmaDriftEmail + sendWeeklyDigestEmail
+ * (parking-lotted 2026-04-20).
+ *
+ * Caller (E3 cron) wraps this in `.catch()` so an email failure logs but
+ * doesn't fail the whole orphan-resolve operation. The wrapper itself does
+ * NOT swallow errors — that's the caller's choice per Q-E3-4 lock.
+ */
+export async function sendAutoPromotedToOwnerEmail(params: {
+  recipientEmail: string;
+  recipientName: string;
+  workspaceName: string;
+}): Promise<void> {
+  const { subject, html } = autoPromotedToOwnerEmail({
+    recipientName: params.recipientName,
+    workspaceName: params.workspaceName,
+  });
+  await sendEmail({
+    to: params.recipientEmail,
+    subject,
+    html,
+    templateName: "auto_promoted_to_owner",
   });
 }
