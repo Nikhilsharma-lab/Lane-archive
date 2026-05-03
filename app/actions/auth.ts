@@ -7,6 +7,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { bootstrapOrganizationMembership } from "@/lib/bootstrap-access";
 import { sendSignupNotificationEmail } from "@/lib/email";
+import { checkSignupRateLimitAction } from "@/lib/rate-limit";
 import { db } from "@/db";
 import { workspaceMembers, auditLog } from "@/db/schema";
 
@@ -25,6 +26,19 @@ export async function login(formData: FormData) {
 }
 
 export async function signup(formData: FormData) {
+  // E4 / spec §4.8: rate-limit signup by IP (5 per hour). Fires before any
+  // DB ops or input validation — rejects spam attempts cheaply. Q-E4-7:
+  // signup is pre-workspace, so audit_log can't capture this event (NOT
+  // NULL workspace_id constraint per D5); the checker logs to console.warn
+  // with the offending IP for monitoring.
+  const rateLimitResult = await checkSignupRateLimitAction();
+  if (rateLimitResult) {
+    return {
+      error: rateLimitResult.error,
+      errorCode: "rate_limited" as const,
+    };
+  }
+
   const supabase = await createClient();
 
   const email = formData.get("email") as string;

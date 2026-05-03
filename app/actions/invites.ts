@@ -4,12 +4,17 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { randomBytes } from "crypto";
 import { createClient } from "@/lib/supabase/server";
-import { invites, organizations, teams } from "@/db/schema";
+import { db } from "@/db";
+import { invites, organizations, teams, auditLog } from "@/db/schema";
 import { eq, and } from "drizzle-orm";
 import { sendEmail, APP_URL } from "@/lib/email";
 import { inviteEmail } from "@/lib/email/templates";
 import { acceptInviteMembership, getInviteContext } from "@/lib/bootstrap-access";
 import { withAuthContext } from "@/lib/auth-context";
+import {
+  checkInviteCreateRateLimitAction,
+  checkInviteAcceptRateLimitAction,
+} from "@/lib/rate-limit";
 
 // Spec §7/§8 enumerate only designer + PM accept flows.
 // teamRoleEnum allows lead/contributor; v1 omits them from invitable roles.
@@ -25,6 +30,35 @@ const BLOCK_ERROR_COPY =
 
 export async function createInvite(formData: FormData) {
   const result = await withAuthContext(async ({ profile, db }) => {
+    // E4 / spec §4.8: rate-limit invite creation by owner_id (20 per hour).
+    // Fires after auth context resolves (profile.id is the owner key) but
+    // before any DB ops. Q-E4-7: workspace_id available → audit_log entry
+    // written on rate-limit hit so the audit trail captures this attempt
+    // for monitoring. Uses the user-scoped db (destructured from
+    // withAuthContext) — RLS-respecting; .catch() handles any policy-
+    // related failures gracefully without aborting the rate-limit response.
+    const rateLimitResult = await checkInviteCreateRateLimitAction(profile.id);
+    if (rateLimitResult) {
+      await db
+        .insert(auditLog)
+        .values({
+          workspaceId: profile.orgId,
+          actorUserId: profile.id,
+          eventType: "rate_limit.exceeded",
+          eventData: {
+            bucket: "invite-create",
+            retry_after_seconds: rateLimitResult.retryAfter,
+          },
+        })
+        .catch((err) => {
+          console.error("[rate_limit] audit_log insert failed:", err);
+        });
+      return {
+        error: rateLimitResult.error,
+        errorCode: "rate_limited" as const,
+      };
+    }
+
     const email = formData.get("email") as string;
     const role = (formData.get("role") as string) || "designer";
     // Optional team payload (spec §6). Both NULL = workspace-only invite.
@@ -128,10 +162,49 @@ export async function createInvite(formData: FormData) {
 }
 
 export async function acceptInvite(token: string, formData: FormData) {
+  // E4 / spec §4.8: rate-limit invite-accept attempts by client IP (10 per
+  // hour). Fires before token lookup — rejects token-enumeration attacks
+  // cheaply. Q-E4-7: on rate-limit hit, attempt to look up the invite to
+  // capture workspace_id for audit_log; if token is invalid (no matching
+  // invite), audit_log entry is skipped (no useful workspace_id to log).
+  const rateLimitResult = await checkInviteAcceptRateLimitAction();
+  if (rateLimitResult) {
+    const inviteForAudit = await getInviteContext(token).catch(() => null);
+    if (inviteForAudit?.orgId) {
+      await db
+        .insert(auditLog)
+        .values({
+          workspaceId: inviteForAudit.orgId,
+          actorUserId: null, // pre-auth in invite-accept flow
+          eventType: "rate_limit.exceeded",
+          eventData: {
+            bucket: "invite-accept",
+            retry_after_seconds: rateLimitResult.retryAfter,
+          },
+        })
+        .catch((err) => {
+          console.error("[rate_limit] audit_log insert failed:", err);
+        });
+    }
+    return {
+      error: rateLimitResult.error,
+      errorCode: "rate_limited" as const,
+    };
+  }
+
   const invite = await getInviteContext(token);
   if (!invite) return { error: "Invalid invite link" };
   if (invite.acceptedAt) return { error: "This invite has already been used" };
-  if (new Date() > invite.expiresAt) {
+  // E4 Commit 1 addendum (2nd instance of the latent class fixed at 5e5f9ee):
+  // postgres-js returns timestamptz columns as strings at runtime even though
+  // Drizzle types expiresAt as Date. The bare `>` comparison silently coerces
+  // the string to NaN, making the expired branch always fall through. Wrap
+  // with `new Date(...)` to coerce to a proper Date for the comparison.
+  // Strengthens Working Rule "Print runtime types when verifying production
+  // code paths" (codified at D-Playwright Commit 3) — 2nd instance in
+  // production code, this one caught during E4 PART 0 recon as a side-effect
+  // finding rather than via deliberate programmatic smoke.
+  if (new Date() > new Date(invite.expiresAt)) {
     return { error: "This invite has expired. Ask your team lead to send a new one." };
   }
 
