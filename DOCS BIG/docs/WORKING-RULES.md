@@ -432,6 +432,83 @@ coverage impact AS gate, not aspirational guidance. Test scope is
 gate-aware at composition time. Track for 3rd-instance trigger before
 codifying as Rule 1 sub-bullet expansion or standalone rule.
 
+Empirical case strengthening (E3 close, 2026-05-03): 6th
+post-codification application. PART 0 confirmed 11 of 15 components
+already shipped (`lib/cron/auth.ts` Bearer auth helper, `vercel.json`
+schedule mechanism, E2's `cleanup-invites/route.ts` canonical pattern,
+E1's `autoPromotedToOwnerEmail` template, `sendEmail` chokepoint,
+`audit_log` schema with `text` event_type — no enum migration needed,
+`workspace_members` + `organizations` + `profiles` schemas, B4's
+`orphaned_workspaces` view from migration 0015 handling the no-admin
+fallback automatically, vitest infrastructure, LANE_FOUNDER_EMAIL env
+var). E3's actual scope: 1 new route + 1 new email wrapper + 1 new
+test + `vercel.json` schedule entry. Estimate ~2h held; actual ~1h45m
+including Test 8 addendum. Pattern is consistent across 6 applications
+at ~70-80% infrastructure-already-shipped ratio (D4 + D5 + D-Playwright
++ E1 + E2 + E3). PART 0's scope-bounding compression is now
+operational expectation across both phases of the E-arc.
+
+**CI quality gate inventory.** Recon explicitly inventories CI quality
+gates in addition to runtime infrastructure. Coverage thresholds,
+branch-coverage margins, lint baselines, and any other CI-side gates
+that affect what counts as "shippable" are PART 0 disciplines. Project
+the new arc's impact on each gate AS gate (i.e., as hard constraint),
+not aspirational guidance. Sibling expansion to "Recon-finding-of-
+already-shipped-infrastructure" above — where that rule covers what
+already exists in the codebase that gates scope, this rule covers what
+gates the codebase that affects shippability. Both are PART 0
+inventory disciplines.
+
+Required pattern: PART 0 includes a step that
+(1) reads the project's CI configuration (`vitest.config.ts` for
+coverage thresholds, `.github/workflows/*.yml` for build gates,
+`.eslintrc*` for lint rules);
+(2) identifies the specific gates the new arc's surface will affect;
+(3) projects the arc's impact on each affected gate with explicit
+math at recon time (e.g., "+9 new branches; need 100% coverage to
+maintain +0.53% margin floor");
+(4) locks test scope at PART 0 to satisfy the projected gate
+constraints.
+
+Three independent instances, each with measurable consequences:
+
+- **E1 (1st instance — discovery)**: PART 0 didn't inventory coverage
+  thresholds; Commit 1 (`fb0a1d8`) shipped functional code that broke
+  CI on the coverage gate (`lib/email/templates.ts` had been at 0%
+  coverage since C-arc; +91 lines pushed global aggregate below 65%).
+  Recovery via fix-forward (`43c62e6`) shipped the spec-mandated
+  template integration smoke test, lifting `lib/email/templates.ts`
+  to 100% lines/functions and restoring global aggregate above all
+  4 thresholds.
+- **E2 (2nd application — first deliberate use AT recon)**: PART 0
+  Step 7 explicitly projected 4 new branches needing 100% coverage to
+  maintain the +0.37% branches margin floor (E1's thin gate).
+  Implementation delivered exactly that; branches margin grew
+  +0.37% → +0.53% (+0.16% improvement); all 4 metrics expanded
+  margins simultaneously.
+- **E3 (3rd application)**: PART 0 Step 8 projected 9-10 new branches
+  with explicit math (~7-8 in cron route + ~2 in email wrapper).
+  Implementation delivered; branches margin grew +0.53% → +0.78%
+  (+0.25% improvement); all 4 metrics expanded margins simultaneously.
+
+Empirical pattern — branches margin growth across the E-arc close
+states:
+
+| Close | Branches margin | Delta |
+|---|---|---|
+| E1 | +0.37% (thin) | (baseline post-fix-forward) |
+| E2 | +0.53% | +0.16% |
+| E3 | +0.78% | +0.25% |
+
+Cumulative growth +0.41% across two arcs validates the rule's value —
+it prevented E1's gate-failure mode from recurring in E2 or E3, and
+converted what was tracked as a temporary CI fragility (parking-lot
+2026-05-02) into a comfortably above-floor margin.
+
+Rule established 2026-05-03 (E3 Commit 2) after three independent
+instances + 2-arc empirical validation. Codifies the dimension
+parking-lotted at E1 close + tracked through E2 close.
+
 **Route-group revalidatePath verification.** When introducing the
 first `revalidatePath()` call in a server action, verify the path
 corresponds to an actual rendered route by checking the file tree —

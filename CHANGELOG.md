@@ -7,6 +7,132 @@ All notable changes are documented here. Update this file with every PR before m
 
 ---
 
+## 2026-05-03 — E3 ships (resolve-orphans cron) + Working Rule 1 6th post-codification application + CANON RATCHET 16 → 17
+
+E3 closes Phase E's third item with 1 new cron route at `/api/cron/resolve-orphans` + 1 new email wrapper (`sendAutoPromotedToOwnerEmail`) + 1 new test file (8 tests including Test 8 email-failure tolerance addendum) + `vercel.json` schedule entry. Two commits: Commit 1 (`4d07d29`) + this docs sync. **Working Rule 1's 6th post-codification application** — recon confirmed 11 of 15 components already shipped at PART 0. **CI quality gate dimension's 3rd deliberate application** — recon Step 8 projected 9-10 new branches needing 100% coverage; implementation delivered exactly that. **CANON RATCHET 16 → 17** at this commit: CI quality gate dimension codified as new "CI quality gate inventory" sub-bullet under Pre-edit composition discipline (3-instance threshold met across E1 discovery + E2 + E3 deliberate applications).
+
+### Shipped — E3 (resolve-orphans cron)
+
+- **Commit 1 (`4d07d29`).** 4 files, +708/-1. New cron route at `app/api/cron/resolve-orphans/route.ts` (NEW, 226 lines): GET handler mirroring E2's `cleanup-invites/route.ts` canonical pattern — auth check via `isCronRequestAuthorized` early-return → try/catch with raw SQL `NOT EXISTS` orphan detection (matches E2's `sql\`now() - interval '30 days'\`` raw SQL pattern) → per-orphan loop with try/catch isolation per Q-E3-5 → earliest-admin select via `asc(workspaceMembers.createdAt)` (Lane has no `joined_at` column; spec's "earliest-joined" maps to createdAt) → 2 updates (workspace_members role flip to 'owner' + organizations.ownerUserId mirror per spec §4.4 invariant) → audit_log insert with `event_type: 'ownership.auto_promoted'` and `event_data.alternatives` capture per Q-E3-7 (admins.slice(1).map(a => a.userId) BEFORE the role flip so the array reflects original admin set) → recipient profile lookup → `await + .catch()` email send per Q-E3-4 (cron blocks on Resend timing but errors don't cascade) → structured per-orphan results response. New `sendAutoPromotedToOwnerEmail` wrapper in `lib/email/index.ts` (+39 lines) using `sendEmail` chokepoint with `templateName: "auto_promoted_to_owner"`; recipient passed as param (not env-driven, since it varies per promotion). New test at `test/resolve-orphans.test.ts` (NEW, 439 lines): vi.hoisted Shape A pattern + chainable factory helpers (selectChain, selectChainThrows, mutateChain, mutateChainThrows) for thenable Drizzle chain mocks; 8 it blocks covering all branches (auth-fail, empty-orphans, happy promotion path, skipped_no_admin, alternatives joined-order verified with 4-admin scenario, per-workspace error isolation, top-level error, **Test 8 email-failure tolerance**). `vercel.json` schedule entry: `{ "path": "/api/cron/resolve-orphans", "schedule": "0 4 * * *" }` — 4am UTC daily, 1h after cleanup-invites (sequential nightly batch).
+
+- **Commit 2 (this commit) — docs sync.** 4 files: this CHANGELOG entry, ROADMAP E3 marked shipped + Next session pointer E3 → E4 + 3 parking-lot adds + 1 resolution-via-codification + count 134 → 136 + footer last-updated, **WORKING-RULES canon ratchet 16 → 17** with new "CI quality gate inventory" sub-bullet + Rule 1 empirical case strengthening with 6th-post-codification-application narrative paragraph, CLAUDE.md Part 16 E3 entry + sprint/footer headers bumped.
+
+### Q-E3 locks (7 questions captured at PART 0, all locked before composition)
+
+| Q | Lock | Reasoning |
+|---|---|---|
+| **Q-E3-1** | `0 4 * * *` daily 4am UTC | 1h after cleanup-invites (3am UTC); sequential nightly batch; off-peak |
+| **Q-E3-2** | Skip no-admin workspaces silently | Migration 0015 (B4) `orphaned_workspaces` view filters workspaces with NO owner AND NO admin — already surfaces them for manual intervention per spec §12.5 line 1085 |
+| **Q-E3-3** | `'ownership.auto_promoted'` event_type | `audit_log.eventType` is plain `text` (not enum) — no migration needed; matches spec §12.5 line 1094 verbatim |
+| **Q-E3-4** | `await + .catch()` email pattern | Cron blocks on Resend timing but errors don't cascade; verified empirically by Test 8 addendum |
+| **Q-E3-5** | Per-workspace try/catch isolation | Structured per-orphan results response includes status (`promoted` / `skipped_no_admin` / `error`) for monitoring |
+| **Q-E3-6** | 6-7 tests minimum | Shipped 8 tests after Q-E3-4 verification gap caught at synthesis review |
+| **Q-E3-7** | `event_data.alternatives` = full joined-order admin array | `admins.slice(1).map(a => a.userId)` captured BEFORE role flip so array reflects original admin set; Test 5 verifies ordering with 4-admin scenario |
+
+### Test 8 addendum — Working Rule 2 application catches Q-E3-4 verification gap pre-push
+
+At synthesis review for Commit 1, identified that Q-E3-4 lock (`await + .catch()` email pattern guaranteeing email failures don't cascade) had no explicit test coverage. Tests 1-7 covered DB-error isolation but not email-error isolation. **Added Test 8 pre-push** rather than fix-forwarding after CI surfaced the gap.
+
+Test 8 setup mirrors Test 3 (happy path) but with `mockSendEmail.mockRejectedValueOnce(new Error("Resend timeout"))`. Asserts:
+- `response.status === 200` (cron-level success)
+- `body.results[0].status === "promoted"` (NOT "error" — email failure didn't cascade)
+- `mockSendEmail` called once (wrapper attempted)
+- `console.error` called with `expect.stringContaining("email failed")` (.catch() callback fired)
+- DB ops still ran (`mockUpdate` 2x, `mockInsert` 1x)
+
+**Discipline shift documented**: from E1 fix-forward pattern ("synthesize → push → CI red → fix-forward") to E3 pattern ("synthesize → catch gap at review → addendum → push green"). Working Rule 2 (re-run verification after late edits) applied: ran tsc + lint + isolated tests + full suite + coverage post-addition. Tracked as parking-lot pre-codification candidate (1st instance; track for 2-3 more before codifying as standalone rule).
+
+### CANON RATCHET 16 → 17: CI quality gate inventory codification
+
+**3-instance threshold met:**
+- **E1 (1st instance — discovery)**: PART 0 didn't inventory coverage thresholds; Commit 1 (`fb0a1d8`) shipped functional code that broke CI on the coverage gate (`lib/email/templates.ts` had been at 0% coverage since C-arc; +91 lines pushed global aggregate below 65%). Recovery via fix-forward at `43c62e6`.
+- **E2 (2nd application — first deliberate use AT recon)**: PART 0 Step 7 explicitly projected 4 new branches needing 100% coverage to maintain the +0.37% branches margin floor; implementation delivered exactly that; branches margin grew +0.37% → +0.53%.
+- **E3 (3rd application)**: PART 0 Step 8 projected 9-10 new branches with explicit math; implementation delivered; branches margin grew +0.53% → +0.78%.
+
+**New sub-bullet codified at WORKING-RULES.md** under Pre-edit composition discipline section as sibling expansion to Recon-finding-of-already-shipped-infrastructure. Where that rule covers what already exists in the codebase that gates scope, this rule covers what gates the codebase that affects shippability. Both are PART 0 inventory disciplines.
+
+Required pattern: PART 0 includes a step that (1) reads the project's CI configuration, (2) identifies the specific gates the new arc's surface will affect, (3) projects the arc's impact on each affected gate with explicit math at recon time, (4) locks test scope at PART 0 to satisfy the projected gate constraints.
+
+### Branches margin growth narrative — empirical case for the new rule
+
+| Close | Branches margin | Δ |
+|---|---|---|
+| E1 | +0.37% (thin, post-fix-forward) | (baseline) |
+| E2 | +0.53% | +0.16% |
+| **E3** | **+0.78%** | **+0.25%** |
+
+**Cumulative growth +0.41% across two arcs.** The discipline prevented E1's gate-failure mode from recurring in E2 or E3, and converted what was tracked as a temporary CI fragility (parking-lot 2026-05-02) into a comfortably above-floor margin.
+
+### Coverage state at E3 close
+
+| Metric | Pre-E3 (E2 close) | Post-E3 | Threshold | Δ |
+|---|---|---|---|---|
+| Statements | 67.96% | **69.17%** | 65% | +1.21% |
+| Branches | 65.53% | **65.78%** | 65% | +0.25% (floor grew) |
+| Functions | 48.12% | **48.69%** | 40% | +0.57% |
+| Lines | 67.57% | **68.81%** | 65% | +1.24% |
+
+All 4 metrics improved simultaneously. **210 unit + 8 integration + 60 pg-tap = 278 total assertions** green at `4d07d29`.
+
+### Working Rule 1's 6th post-codification application
+
+E3 PART 0 confirmed 11 of 15 components already shipped:
+- ✅ `lib/cron/auth.ts` Bearer auth helper
+- ✅ `vercel.json` crons array — schedule mechanism
+- ✅ E2's `cleanup-invites/route.ts` canonical pattern
+- ✅ E1's `autoPromotedToOwnerEmail` template at `lib/email/templates.ts:387`
+- ✅ `sendEmail` chokepoint helper
+- ✅ `audit_log` schema with `text` event_type + `jsonb` event_data
+- ✅ `workspace_members` schema with role enum + `createdAt`
+- ✅ `organizations` schema with `ownerUserId` nullable
+- ✅ `profiles` schema with `email` + `fullName`
+- ✅ `orphaned_workspaces` view (migration 0015 B4) — no-admin fallback handled automatically
+- ✅ Vitest + chain mock infrastructure
+
+E3's actual scope: 4 new artifacts (route + wrapper + test + vercel.json entry). Estimate ~2h held; actual ~1h45m including Test 8 addendum + verification.
+
+**Pattern consistent across 6 post-codification applications** at ~70-80% infrastructure-already-shipped ratio (D4 + D5 + D-Playwright + E1 + E2 + E3). PART 0's scope-bounding compression is now operational expectation across both phases of the E-arc.
+
+### 3 parking-lot adds + 1 resolved (count 134 → 136)
+
+**Resolved-via-codification:**
+- E2 close's "CI quality gate dimension PART 0 application discipline" entry — 3rd-instance threshold met at E3; codified as new sub-bullet under Pre-edit composition discipline.
+
+**New parking-lot adds (3):**
+1. **Chainable factory pattern for Drizzle chain mocks** (E3 introduction). Helper factories produce thenable objects that resolve when awaited at any chain method. Handled 5 sequential db chain operations across 8 tests first try. Track for reuse in future multi-chain test files.
+2. **Branches margin growth narrative empirical case** for CI quality gate dimension working as designed. E1 +0.37% → E2 +0.53% → E3 +0.78%. Track until margin reaches +3% buffer (resolves the temporary CI fragility tracking item from E1 close).
+3. **Pre-push test addendum pattern** for empirical lock verification (1st instance). Q-E3-4 lock identified at synthesis review as missing explicit test coverage; Test 8 added pre-push rather than fix-forwarding after CI red. Compare to E1 fix-forward pattern. Track for 2-3 more instances before codifying.
+
+### Spec drift
+
+**NONE.** Implementation matches spec §12.5 (lines 1071-1094) verbatim:
+- ✅ Detection: workspaces with no `workspace_members` role='owner'
+- ✅ Promotion: earliest-joined admin (workspace_members ORDER BY createdAt ASC)
+- ✅ No-admin fallback: skip silently; `orphaned_workspaces` view (migration 0015) surfaces
+- ✅ Email body: `autoPromotedToOwnerEmail` template matches spec wording
+- ✅ Audit: `event_type='ownership.auto_promoted'` + `event_data.alternatives` per spec line 1094 honesty note
+- ✅ Schedule: nightly (4am UTC)
+
+### Files (E3 arc total)
+
+| File | Commit | Lines |
+|---|---|---|
+| `app/api/cron/resolve-orphans/route.ts` (NEW) | `4d07d29` | +226 |
+| `lib/email/index.ts` | `4d07d29` | +39/-1 (net +38) |
+| `test/resolve-orphans.test.ts` (NEW) | `4d07d29` | +439 |
+| `vercel.json` | `4d07d29` | +4 |
+
+4 substantive files in 1 commit + 4 docs files in this docs commit. tsc clean throughout. Lint 29 warnings (baseline unchanged). Build clean. Local 8/8 new tests pass; 210/210 total tests pass; coverage all 4 thresholds clear with margins expanded. CI green at `4d07d29` (29th run of pre-push CI status check discipline held).
+
+### Refs
+
+- Commits: `4d07d29`, `[this commit]`
+- Spec: `user-flows-spec.md` §12.5 (lines 1071-1094 — Orphaned workspace edge case + alternatives honesty note), line 1320 (E3 spec entry)
+- Working rules: `WORKING-RULES.md` **canon 16 → 17** — new "CI quality gate inventory" sub-bullet under Pre-edit composition discipline + Rule 1 (Recon-finding-of-already-shipped-infrastructure) empirical case strengthened in-place with 6th-post-codification-application narrative
+- Roadmap: `DOCS BIG/docs/ROADMAP.md` E3 marked shipped, 3 parking-lot adds, 1 resolved-via-codification, count 134 → 136, E4 unblocked annotation
+
+---
+
 ## 2026-05-03 — E2 ships (cleanup-invites cron) + Working Rule 1 5th post-codification application + CI quality gate dimension 2nd deliberate application
 
 E2 closes Phase E's second item with 1 new cron route at `/api/cron/cleanup-invites` + 1 unit test covering all branches + `vercel.json` schedule entry. Two commits: Commit 1 (`8f5e0c2`) + this docs sync. **Working Rule 1's 5th post-codification application** — recon confirmed 7 of 10 components already shipped (cron auth helper, vercel.json mechanism, schema, env wiring, vitest infra, test pattern reference, Drizzle delete chain); scope bounded at PART 0. **CI quality gate dimension's 2nd deliberate application** — recon Step 7 projected 4 branches needing 100% coverage to maintain +0.37% margin floor; implementation delivered exactly that. Coverage margins all expanded; branches floor grew +0.37% → +0.53%. Canon stays at 16 (no new codifications); Rule 1 empirical case strengthened in-place with 5th-instance + 2nd-CI-quality-gate-application paragraphs.
