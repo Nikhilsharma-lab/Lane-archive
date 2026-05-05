@@ -29,12 +29,15 @@ jobs:
     # 5. Not a Dependabot PR — Dependabot PRs run with stripped secrets, so
     #    VERCEL_AUTOMATION_BYPASS_SECRET is empty and the smoke hits Vercel
     #    SSO instead of /login. Other CI checks (npm audit, build, unit tests,
-    #    type check) cover the real dependency-bump risk surface.
+    #    type check) cover the real dependency-bump risk surface. Note: we
+    #    gate on the branch name (not github.actor) because deployment_status
+    #    events are posted by vercel[bot], not the original PR author —
+    #    `github.actor` here resolves to `vercel[bot]`, never `dependabot[bot]`.
     if: >-
       github.event.deployment_status.state == 'success' &&
       github.event.deployment_status.environment == 'Preview' &&
       github.event.deployment_status.target_url != '' &&
-      github.actor != 'dependabot[bot]'
+      !startsWith(github.event.deployment.ref, 'dependabot/')
 
     steps:
       - uses: actions/checkout@v6
