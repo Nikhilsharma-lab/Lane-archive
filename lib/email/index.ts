@@ -107,10 +107,35 @@ export async function sendEmail({ to, subject, html, templateName }: SendEmailPa
     return;
   }
   try {
-    await resend.emails.send({ from: FROM, to, subject, html });
+    // Resend SDK v3+ does NOT throw on validation errors (invalid from
+    // domain, rate limit, blocked recipient, content rejection, etc.);
+    // it returns {data: null, error: {...}}. Without destructuring, those
+    // rejections are swallowed silently. Surface them via console.error
+    // (same shape as the throw-catch below) so dev/production logs
+    // capture the failure mode. F2 manual QA root-cause: 4 actions
+    // succeeded in UI but Resend dashboard had zero entries because
+    // EMAIL_FROM=Gmail was rejected at API ingress + this missing
+    // destructure swallowed the rejection.
+    const { error } = await resend.emails.send({
+      from: FROM,
+      to,
+      subject,
+      html,
+    });
+    if (error) {
+      console.error("[email] Resend API rejected:", {
+        error,
+        to,
+        subject,
+        from: FROM,
+      });
+      return;
+    }
   } catch (err) {
-    // Never let email failure break the main flow
-    console.error("[email] Failed to send:", err);
+    // Network/client exceptions only — Resend SDK validation errors
+    // come through the {error} response shape above, not exceptions.
+    // Never let email failure break the main flow.
+    console.error("[email] Failed to send (exception):", err);
   }
 }
 
