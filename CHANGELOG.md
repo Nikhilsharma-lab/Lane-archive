@@ -7,6 +7,47 @@ All notable changes are documented here. Update this file with every PR before m
 
 ---
 
+## 2026-05-04 — F2 ships (0 P0/P1 from F1 introspection; manual QA gated to pre-F3) + 2 in-place rule strengthenings (no canon ratchet)
+
+F2 closes the F-arc's second item with **0 P0/P1 candidates surfaced from F1 introspection**. F2 PART 0 inventoried CI status across all 4 F1 substantive arc commits (all green on main; zero Playwright retries used; ~5m30-42s CI runtime stable; no flakes); reviewed production-behavior findings from F1 batches (G14 sign-out flow confirmed deliberate UX via component header read at recon; §6.6 invalid-role test confirmed defense-in-depth intentional; audit_log cleanup helper pattern works as-is; Supabase admin API transient flake did not reproduce in CI; lint baseline 30 unchanged); checked parking-lot for fix-now-vs-triage candidates (no F1-close adds demand F2 fix-now action). Net: 0 production-code fix candidates from F1 introspection. F2 came in as docs-only with the substantive "fixes" being introspection findings that confirmed nothing needed fixing. 1 commit (this docs sync).
+
+**F1 manual residual QA per Q-F1-3 hybrid lock DEFERRED to pre-F3 session** per Q-F2-5 path b. F3 PART 0 hard-gates on manual QA completion per Q-F2-7. Manual QA produces small docs commit at completion per Q-F2-8.
+
+8 Q-F2 locks (set at F2 PART 0; held through close):
+- Q-F2-1: Human-driven manual QA (manual QA is by definition human verification: visual rendering, real-email-client behavior, multi-tab session feel; Claude's role is supportive — compose checklist, file issues, propose fixes)
+- Q-F2-2: Defer Dependabot PR #93 to triage (5-min investigation skipped; PR is OPEN on separate branch, main F1 commits all green, failures are dep-bump-related not F1 regressions; pre-launch parking-lot triage session is right venue alongside RLS umbrella + ANTHROPIC_API_KEY 401 + DB pool exhaustion + getActivityLog cross-org leak)
+- Q-F2-3: Defer cron emails to F3 (auto_promoted_to_owner + weekly_digest cron-driven; F3 production smoke naturally exercises first cron firings; manual invoke at F2 has marginal value since templates were unit-tested at E1 and cron logic was branch-tested at E2 + E3)
+- Q-F2-4: Visual polish at parking-lot (P2 by classification; F2 is for spec-compliance and bug fixes; visual polish iteration belongs to a future polish arc)
+- Q-F2-5: Defer manual QA to pre-F3 session (path b — F1 introspection surfaced 0 P0/P1 candidates; the hybrid Q-F1-3 commitment was "residual manual sends real per-template later"; the "later" is a separate ~30-45 min session before F3, not blocking F2)
+- Q-F2-6: F2 docs sync triggers regardless (even if 0 fix commits, F2 docs sync marks F2 as `[x]` shipped + closes the F1 manual residual QA pending item + updates ROADMAP Next session pointer)
+- **Q-F2-7: F3 PART 0 hard-gates on manual QA completion** (F3 composition will not proceed without verified manual QA; hard-gate is operative when F3 PART 0 is composed)
+- **Q-F2-8: Manual QA produces small docs commit at completion** (commit-history record of QA execution; CHANGELOG entry + ROADMAP `[x]` mark for Manual QA execution sub-item)
+
+**Working Rule 1's 12th post-codification application**: F2 PART 0 inventoried existing infrastructure for QA execution (Lane Dev Supabase, Resend dev mode, ENABLE_TEST_EMAIL_CAPTURE wired, test fixtures available, weekly-digest cron scheduled at `0 9 * * 5`, CI runtime stable at ~5m30-42s across all F1 batches with zero Playwright retries used). PART 0's scope-bounding compression validated empirically: F2 had 0 production-code fix candidates from F1 introspection. The inventory's value-shape extends to recon-only arcs (no composition output) where the rule's question is "what's already validated?" not "what's already shipped?" — both are scope-bounding inventories. Pattern continues across 12 applications consistent at the operational-expectation level.
+
+**Canon-16 (Verify runtime behavior at recon time) — 2nd preventive case**: applied at F2 PART 0 Step 4a. G14 sign-out flow could have been a 4th behavior-drift instance (composition draft assumed Sign out → /login redirect during F2 production-behavior review), but reading the component header at recon (`components/team/invite-email-mismatch.tsx` lines 17-19: "After refresh, the server component re-renders with no session and falls through to InviteSignupForm (Sub-path A)") confirmed the `router.refresh()` in-place behavior is deliberate UX. Spec §7.4 phrasing "Sign out and sign up with {invite_email} to accept" supports same-page transition. **2 preventive cases recorded** (F1 d5-batch dual-tier validation; F2 G14 sign-out flow); pattern is "drift didn't manifest because the rule was applied at recon" — distinct from "drift manifested then fix-forward absorbed." Both are evidence for the rule's value when applied; preventive cases are the silent ones.
+
+**3 parking-lot adds (2026-05-04 F2 close)**:
+1. F2 manual QA pending pre-F3 execution — required: 5 testable emails (invite, signup_notification, ownership_transferred, member_removed) real-rendered in Gmail + visual polish 8-screen scan (signup, invite-token, settings/{members,workspace,profile}, dashboard, team active-requests, team commitments) + multi-tab session sanity + invite-link click-through. Cron-driven emails (auto_promoted_to_owner + weekly_digest) deferred to F3 production smoke per Q-F2-3. Hard-gate at F3 PART 0 Step 0.
+2. Deferral-chain operational pattern (1st instance) — "manual QA deferred at arc close" pattern surfaced at F2. Track for 2nd-3rd instance to assess whether recurring deferrals warrant codification (e.g., rule: "no deferred verification across more than one arc boundary"). If F3 PART 0 also defers manual QA (chain of 2), this becomes a real discipline concern.
+3. Dependabot PR #93 failures (Vercel Preview Smoke + Gitleaks + Playwright on PR branch; main unaffected; PR open not merged). Defer to pre-launch parking-lot triage where dep-bumps batch with RLS umbrella + ANTHROPIC_API_KEY 401 + DB pool exhaustion + getActivityLog cross-org leak + other security-sweep items per existing 2026-05-02 entry.
+
+Active parking-lot count 148 → 151 (+3 / -0).
+
+**Verification**: 217 unit + 24 e2e green at HEAD `0e3ec45` (no changes since F1 close). tsc clean; lint 30 warnings (matches baseline); build skipped per Rule 10 (docs-only commit). 36 runs of pre-push CI status check discipline cumulative.
+
+**F-arc status**: F1 closed (substantive arc + docs sync at `0e3ec45`); **F2 docs sync closing on this commit (1 commit total — no fixes)**; **Manual QA execution pending pre-F3** (Q-F1-3 hybrid; ~40-45 min); F3 PART 0 hard-gated on manual QA completion (Q-F2-7); F3-F5 + Week 8 GTM behind manual QA + F3 per the strict dependency chain.
+
+Files (this docs commit):
+- CHANGELOG.md (this entry)
+- CLAUDE.md (headers + Part 16 entry + footer)
+- DOCS BIG/docs/ROADMAP.md (F2 marked `[x]` + Manual QA execution as new sub-item + Next session pointer F2 → Manual QA → F3 + 3 parking-lot adds + active count 148 → 151)
+- DOCS BIG/docs/WORKING-RULES.md (Rule 1 12th application narrative + canon-16 2nd preventive case narrative)
+
+Refs: F2 close. Closes F2 substantive arc (0 fixes needed). Manual QA execution pending pre-F3.
+
+---
+
 ## 2026-05-03 — F1 substantive arc ships (Playwright expansion 11 gaps closed) + canon-16 rule expansion + 8 parking-lot adds
 
 F1 closes the F-arc's first item with **Lock B** applied per Q-F1-1 — programmatic Playwright expansion preferred over manual clickthrough, empirically strengthening Working Rule 9. The original PART 0 estimated F1 as ~2h manual QA against §5-§11; PART 0 addendum's rigorous coverage-depth audit (recursive Working Rule 1 application — read each Playwright spec in full to classify FULL_E2E vs PARTIAL_E2E vs sub-flow gaps) revealed 16 sub-flow gaps catalogued across 4 FULL + 6 PARTIAL flow-level coverage states; Q-F1-9 path b trim narrowed in-scope to 13 (deferring G3 waitlist-not-approved + G5 team-scoped invite + G12 §9.5 cases 1-3 action errors to pre-launch triage). 11 of 13 in-scope gaps closed; G16 deferred for architectural reasons (page-level vs action-level audit emission). 4 commits: `f5c4588` d1-batch + `6a173a5` d4-batch + `abb6c56` d5-batch + this docs sync.

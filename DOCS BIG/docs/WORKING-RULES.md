@@ -127,6 +127,23 @@ These rules were developed across the April 14-16, 2026 sessions. They exist bec
   string) become recognizable, alert reading at any recon time
   catches drift before it manifests.
 
+  Empirical case strengthening (F2 close, 2026-05-04): preventive
+  application at F2 PART 0 Step 4a. G14 sign-out flow could have been
+  a 4th behavior-drift instance (composition draft assumed Sign out →
+  /login redirect during F2 production-behavior review), but reading
+  the component header at recon (`components/team/invite-email-mismatch.tsx`
+  lines 17-19: "After refresh, the server component re-renders with
+  no session and falls through to InviteSignupForm (Sub-path A)")
+  confirmed the `router.refresh()` in-place behavior is deliberate
+  UX. Spec §7.4 phrasing "Sign out and sign up with {invite_email}
+  to accept" supports same-page transition. The rule's preventive
+  value manifests when applied; track preventive cases as part of
+  empirical case alongside drift instances. **2 preventive cases
+  recorded** (F1 d5-batch dual-tier validation; F2 G14 sign-out flow);
+  pattern is "drift didn't manifest because the rule was applied at
+  recon" — distinct from "drift manifested then fix-forward absorbed."
+  Both are evidence; preventive cases are the silent ones.
+
 ### Blocker-gated cleanup before spine work
 
 Before starting any spine item (a checklist entry on the active
@@ -556,6 +573,20 @@ batch surfaces 1-5 deviations from composition draft. The rule's
 discipline value compounds across an arc — F1 PART 0 addendum's
 recursive application demonstrates the rule extends to its own
 output (the inventory).
+
+Empirical case strengthening (F2 close, 2026-05-04): 12th
+post-codification application. F2 PART 0 inventoried existing
+infrastructure for QA execution (Lane Dev Supabase, Resend dev mode,
+ENABLE_TEST_EMAIL_CAPTURE wired, test fixtures available, weekly-
+digest cron scheduled at `0 9 * * 5`, CI runtime stable at ~5m30-42s
+across all F1 batches with **zero retries** — `retries: 2` config not
+exercised). PART 0's scope-bounding compression validated empirically:
+F2 had 0 production-code fix candidates from F1 introspection. The
+inventory's value-shape extends to recon-only arcs (no composition
+output) where the rule's question is "what's already validated?" not
+"what's already shipped?" — both are scope-bounding inventories.
+Pattern continues across 12 applications consistent at the operational-
+expectation level rather than novel-discovery level.
 
 **CI quality gate inventory.** Recon explicitly inventories CI quality
 gates in addition to runtime infrastructure. Coverage thresholds,
