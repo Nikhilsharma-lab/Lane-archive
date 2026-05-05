@@ -10,6 +10,10 @@ on:
 
 permissions:
   contents: read
+  # gitleaks-action calls GET /pulls/{n}/commits on pull_request events to
+  # determine the PR commit range — without this perm the action 403s and
+  # the job fails before any actual leak scan runs.
+  pull-requests: read
 
 jobs:
   npm-audit:
