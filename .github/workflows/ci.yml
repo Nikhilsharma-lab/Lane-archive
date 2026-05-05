@@ -272,6 +272,12 @@ jobs:
     name: Playwright E2E
     runs-on: ubuntu-latest
     needs: build
+    # Skip on Dependabot PRs — GitHub strips secrets from those runs, so the
+    # Supabase env vars below are empty and the Supabase client throws at
+    # module load before any test can navigate. Other CI checks (npm audit,
+    # build, unit tests, type check, drizzle-check, sql) cover the real
+    # dependency-bump risk surface.
+    if: github.actor != 'dependabot[bot]'
     # D-Playwright Commit 1 (2026-05-02): real Lane Dev creds for fresh-user
     # test fixtures (admin.createUser + Drizzle inserts + browser sign-in).
     # Workflow-level dummy env vars (top of file) are overridden here for the

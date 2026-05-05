@@ -26,10 +26,15 @@ jobs:
     # 3. There IS a target_url (some statuses arrive without one).
     # 4. The environment is a Preview, not Production — production should
     #    have its own monitoring story (canary), not block on a smoke gate.
+    # 5. Not a Dependabot PR — Dependabot PRs run with stripped secrets, so
+    #    VERCEL_AUTOMATION_BYPASS_SECRET is empty and the smoke hits Vercel
+    #    SSO instead of /login. Other CI checks (npm audit, build, unit tests,
+    #    type check) cover the real dependency-bump risk surface.
     if: >-
       github.event.deployment_status.state == 'success' &&
       github.event.deployment_status.environment == 'Preview' &&
-      github.event.deployment_status.target_url != ''
+      github.event.deployment_status.target_url != '' &&
+      github.actor != 'dependabot[bot]'
 
     steps:
       - uses: actions/checkout@v6
