@@ -144,6 +144,33 @@ These rules were developed across the April 14-16, 2026 sessions. They exist bec
   recon" — distinct from "drift manifested then fix-forward absorbed."
   Both are evidence; preventive cases are the silent ones.
 
+  Empirical case strengthening (F2 EXTENDED Auth Arc planning, 2026-05-05):
+  6th + 7th instances of sub-class B (production behavior drift).
+  Particularly notable case at Finding 1's root cause: `seed-sample-team.ts:121`
+  had an inline COMMENT at line 118 ("synthesized UUIDs, no auth.users
+  backing") that was accurate when the seed was originally written, but
+  became false after migration `0011_steady_fixer.sql` added the
+  `profiles.id → auth.users(id)` FK constraint. **The comment was the
+  source-of-truth at compose time; canon-16 rule operates at exactly
+  this interface** (verify runtime behavior, not cached comments).
+  When recon read the migration's actual FK list AND the seed code,
+  the contradiction was immediate. Without canon-16 discipline, the
+  Auth Arc Group A fix would have composed against "the seed code
+  comments tell me what it does," and would not have caught that the
+  underlying FK constraint had silently invalidated those comments.
+  Finding 2 is the 7th instance (chained with 6th): composition would
+  have assumed onboarding completion path "just works"; runtime
+  behavior is "stuck in infinite redirect loop because seed crashes
+  mid-flow at line 121, preventing markOnboardingComplete from ever
+  firing, leaving onboarded_at NULL forever, triggering
+  shell-data.ts:80's redirect on every subsequent login." Empirical
+  case at 7 instances total (4 type-drift + 2 preventive cases + 1
+  comment-staleness + chained behavior-drift); canon-16 expansion
+  validated. The interface where canon-16 operates: anywhere the
+  source-of-truth for behavior reasoning is something other than
+  the code currently executing in production (specs, comments,
+  type signatures, prior tests, mental models).
+
 ### Blocker-gated cleanup before spine work
 
 Before starting any spine item (a checklist entry on the active
@@ -587,6 +614,27 @@ output) where the rule's question is "what's already validated?" not
 "what's already shipped?" — both are scope-bounding inventories.
 Pattern continues across 12 applications consistent at the operational-
 expectation level rather than novel-discovery level.
+
+Empirical case strengthening (F2 EXTENDED Auth Arc planning, 2026-05-05):
+13th post-codification application. Auth Arc planning session
+inventoried existing auth infrastructure: 5 routes (`/login`,
+`/signup`, `/invite/[token]`, `/auth/callback`, `/onboarding`),
+3 server actions (auth.ts, invites.ts, onboarding.ts) + 2 sample-data
+actions (seed-sample-team, clear-sample-team), 5 lib utilities
+(auth-context, bootstrap-access, supabase/{server,client,admin},
+dashboard/shell-data), 3 RPCs (bootstrap_organization_membership,
+accept_invite_membership, transfer_workspace_ownership). The recon's
+value is particularly clear in this application: planning composition
+could have composed against a "we need to build all of this"
+assumption, but recon revealed substantial existing infrastructure
+to extend rather than rebuild. Auth Arc scope reduced from
+"multi-week build" to "~9-13h fix arc" specifically because most
+plumbing already exists. Pattern continues across 13 applications
+operationally consistent. The application also validates the rule's
+extension to planning-session contexts (not just fix arcs): the
+inventory question shifts from "what's already shipped that we won't
+re-ship?" to "what's already shipped that constrains the scope of
+what we're about to build?" — both are scope-bounding inventories.
 
 **CI quality gate inventory.** Recon explicitly inventories CI quality
 gates in addition to runtime infrastructure. Coverage thresholds,

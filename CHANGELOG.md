@@ -13,6 +13,81 @@ All notable changes are documented here. Update this file with every PR before m
 - bump the minor-and-patch group across 1 directory with 7 updates (PR #93)
 
 
+## 2026-05-05 — F2 EXTENDED: Tier 1 CI hotfix + 2 P1 fixes from manual QA + Auth Arc planning session (5 of 8 locks; 3 deferred to fresh session)
+
+F2 manual QA execution surfaced 8 findings total. **2 P1 fixes shipped** within F2: Fix 2 (`2c69af9`, Resend response destructure to surface API rejections) + Fix 3 (`3e25553`, duplicate-pending-invite pre-check to avoid transaction-poison 500). **6 additional findings** consolidated into a multi-session Auth Arc that the F-arc absorbs. **Tier 1 CI hotfix shipped** (`06485d0`, Node 20 → 22 across all GitHub workflows) to unfreeze main after Dependabot PR #93 (`a3896df`) bumped `@supabase/supabase-js` to a version requiring native WebSocket — Node 20 lacks native WebSocket; CI's pinned Node 20 broke all 24 Playwright e2e tests at fixture setup; local Node 22 unaffected. **Tier 1 CI status at session close: PENDING** — first CI run on `06485d0` cancelled when PR #94 (`6b4e17a` re-applies role swap from PR #75; `c98e6c6` CHANGELOG) superseded it; CI on `6b4e17a` queued at session close due to extended GitHub runner-pool exhaustion (transient infrastructure; not Lane code). Re-verify at next session start before any further commits.
+
+**Auth Arc planning session conducted** as multi-session structured arc (mirrors F1 substantive arc shape: spec → diagnostic → batched fixes → verification). Code-read at planning confirmed 4 of 6 Auth Arc root causes without user-paste needed:
+
+| # | Finding | Severity | Root cause (from code-read) |
+|---|---|---|---|
+| 1 | Onboarding seed crash | P0 | `app/actions/seed-sample-team.ts:121` inserts profile rows with `randomUUID()` ids that violate `profiles.id → auth.users(id)` FK from migration `0011_steady_fixer.sql`; seed code (synthesized UUIDs, no auth.users backing) predates the FK addition; inline comment at line 118 was source-of-truth at compose-time but became false after migration |
+| 2 | Login → onboarding redirect | P0 | `lib/dashboard/shell-data.ts:80` redirects when `onboarded_at IS NULL`; **chained with Finding 1** — seed crash at onboarding-flow.tsx:152-159 prevents `setStep(3) → markOnboardingComplete`; `onboarded_at` stays NULL forever; next login re-redirects to onboarding; infinite loop |
+| 3 | Ownership transfer sender email | P1 | Pending Resend dashboard paste at Auth Arc Phase 1 diagnostic |
+| 4 | Ownership transfer receiver email | TBD | Pending verification at Auth Arc Phase 1 |
+| 5 | /login missing forgot-password link | P1 | File-tree inventory: `app/(auth)` only has login + signup + invite; no recovery routes |
+| 6 | No /forgot-password + /reset-password pages | P1 (build) | New surface required: ~280-320 LOC + ~230 LOC tests |
+
+**Auth Arc group structure locked** at planning:
+- **Group A — Onboarding bootstrap** (Findings 1+2 chained): ~3-4h; ~150-200 LOC + ~80 LOC tests; risk: medium (FK invariant decision)
+- **Group B — Ownership emails** (Findings 3+4): ~1-2h; small fix likely (~40 LOC); risk: low
+- **Group C — Forgot-password full build** (Findings 5+6): ~5-7h; ~280-320 LOC + ~230 LOC tests; risk: low (well-understood Supabase pattern)
+- **Total Auth Arc estimate**: ~9-13h across 2-3 sessions
+- **Recommended ordering: A → C → B** (locked) — A unblocks user login + onboarding chain; C makes future sessions resilient to lockouts; B is independent + lower priority
+
+**5 of 8 architectural questions locked** at planning:
+- **Q-AUTH-1 LOCKED**: Stay Supabase Auth (no migration; would invalidate ~15h of recent work + 60 pg-tap assertions + 24 e2e tests)
+- **Q-AUTH-2 LOCKED**: Standard email + token-based recovery flow
+- **Q-AUTH-3 LOCKED**: Per-IP rate limit via Upstash (E4 pattern, ~10 LOC mirror of `_signupLimiter`) + Resend per-email rate limit (defense in depth)
+- **Q-AUTH-7 LOCKED**: Email verification stays optional (no requirement change)
+- **Q-AUTH-8 LOCKED**: Scope = Findings 1-6 + login UX + recovery flow + onboarding bootstrap; out-of-scope = SSO, 2FA, social login, account deletion, profile editing, email verification toggle
+
+**3 of 8 architectural questions DEFERRED** to fresh-attention decision session (Path Y: substantive decisions to docs while context fresh; spec authorship deferred to fresh session):
+- **Q-AUTH-4 DEFERRED**: Sample-team profiles FK strategy — 3 options: (a) relax FK with nullable variant; (b) separate `sample_profiles` table; (c) `auth.admin.createUser` for sample data + flag `is_sample`. Each has different RLS/query/migration-0011 invariant implications. Genuine architectural decision; deserves fresh attention not late-session lean-lock.
+- **Q-AUTH-5 DEFERRED**: Finding 2 resolution mechanism — does seed fix alone resolve the chain, OR does `ensureBootstrapped` need extension for workspace_members-exists-but-onboarded_at-NULL orphan case? Plus existing-stuck-accounts remediation path. 3 options.
+- **Q-AUTH-6 DEFERRED**: Verify §5.6 idempotent dup-signup recovery actually works (canon-16 verification before locking "no change needed"). Trigger: Auth Arc Phase 1 diagnostic.
+
+**user-flows-spec gap analysis**: §5-§11 fully cover signup/invite/ownership/leave/remove. Auth Arc scope covers gaps: no §-level coverage of forgot-password recovery, login UX, onboarding bootstrap semantics, sample-team seed semantics, session management. `docs/auth-arc-spec.md` (next session deliverable) extends user-flows-spec; doesn't duplicate.
+
+**Working Rule 1 (Recon-finding-of-already-shipped) — 13th post-codification application**: Auth Arc planning session inventoried existing auth infrastructure (5 routes, 3 server actions, 5 lib utilities, 3 RPCs). Pattern continues across 13 applications. The recon's value is particularly clear here: planning composition could have composed against "we need to build all of this" assumption, but recon revealed substantial existing infrastructure to extend rather than rebuild. Auth Arc scope reduced from "multi-week build" to "~9-13h fix arc" specifically because most plumbing already exists.
+
+**Canon-16 (Verify runtime behavior at recon time) — sub-class B 6th + 7th instances**: Findings 1 + 2 are particularly notable. Finding 1's root cause: `seed-sample-team.ts:121` had an inline COMMENT ("synthesized UUIDs, no auth.users backing") that was accurate when written but became false after migration 0011 added the `profiles.id → auth.users(id)` FK. The comment was the source-of-truth at compose time; canon-16 rule operates at exactly this interface (verify runtime behavior, not cached comments). Empirical case at 7 instances; canon-16 expansion validated. Finding 2 chained with Finding 1 — composition would have assumed onboarding completion path "just works"; runtime behavior is "stuck in infinite redirect loop because seed crashes mid-flow."
+
+**9 parking-lot adds (2026-05-05)**:
+1. Q-AUTH-4 architectural decision deferred (3 options for sample-team FK strategy)
+2. Q-AUTH-5 mechanism deferred (Finding 2 resolution scope)
+3. Q-AUTH-6 verification deferred (§5.6 idempotent recovery)
+4. Tier 1 CI verification status PENDING at session close
+5. Auth Arc 6 findings with diagnosis status
+6. Manual QA execution state at session close (2/14 verified, 11/14 blocked)
+7. Deferral-chain operational pattern — 2nd definitive instance + 3rd forming
+8. Composition-draft-vs-production-reality drift class — 7 instances total
+9. Working Rule 1 13th application
+
+**Active parking-lot count: 151 → 160** (+9 / -0).
+
+**Verification (this docs commit)**:
+- npx tsc --noEmit: clean (no code touched)
+- npm run lint: 30 warnings (matches baseline)
+- npm run build: skipped per Rule 10 (docs-only commit)
+- 42nd run of pre-push CI status check discipline
+
+**F-arc continuation status**:
+- F1 closed at `0e3ec45`
+- F2 EXTENDED scope: shipped Fix 2 + Fix 3 + Tier 1 hotfix + Auth Arc planning artifacts; final F2 docs amendment blocked on Auth Arc Group A shipping
+- **Auth Arc** unblocks Manual QA resumption (Checks 4-14) → F2 close → F3 PART 0 (per Q-F2-7 hard-gate)
+- F3-F5 + Week 8 GTM behind Auth Arc Group A + Manual QA + F3 per strict dependency chain
+
+Files (this docs commit only):
+- CHANGELOG.md (this entry)
+- CLAUDE.md (headers + Part 16 entry + footer)
+- DOCS BIG/docs/ROADMAP.md (Next session pointer + active count 151 → 160 + 9 parking-lot adds)
+- DOCS BIG/docs/WORKING-RULES.md (Working Rule 1 13th application + canon-16 6th-7th instances narrative)
+
+Refs: F2 EXTENDED interim docs commit. Tier 1 hotfix at `06485d0`. Fix 2 at `2c69af9`. Fix 3 at `3e25553`. PR #93 (`a3896df` Dependabot batch) + PR #94 (`6b4e17a` role-swap re-apply) external commits noted. Spec authorship of `docs/auth-arc-spec.md` deferred to fresh-attention session per Path Y.
+
+---
+
 ## 2026-05-04 — F2 ships (0 P0/P1 from F1 introspection; manual QA gated to pre-F3) + 2 in-place rule strengthenings (no canon ratchet)
 
 F2 closes the F-arc's second item with **0 P0/P1 candidates surfaced from F1 introspection**. F2 PART 0 inventoried CI status across all 4 F1 substantive arc commits (all green on main; zero Playwright retries used; ~5m30-42s CI runtime stable; no flakes); reviewed production-behavior findings from F1 batches (G14 sign-out flow confirmed deliberate UX via component header read at recon; §6.6 invalid-role test confirmed defense-in-depth intentional; audit_log cleanup helper pattern works as-is; Supabase admin API transient flake did not reproduce in CI; lint baseline 30 unchanged); checked parking-lot for fix-now-vs-triage candidates (no F1-close adds demand F2 fix-now action). Net: 0 production-code fix candidates from F1 introspection. F2 came in as docs-only with the substantive "fixes" being introspection findings that confirmed nothing needed fixing. 1 commit (this docs sync).
