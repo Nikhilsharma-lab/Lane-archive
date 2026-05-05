@@ -6,7 +6,7 @@ import { randomBytes } from "crypto";
 import { createClient } from "@/lib/supabase/server";
 import { db } from "@/db";
 import { invites, organizations, teams, auditLog } from "@/db/schema";
-import { eq, and } from "drizzle-orm";
+import { eq, and, isNull } from "drizzle-orm";
 import { sendEmail, APP_URL } from "@/lib/email";
 import { inviteEmail } from "@/lib/email/templates";
 import { acceptInviteMembership, getInviteContext } from "@/lib/bootstrap-access";
@@ -103,6 +103,31 @@ export async function createInvite(formData: FormData) {
       if (!existingTeam) {
         return { error: "Team not found in this workspace" };
       }
+    }
+
+    // F2 manual-QA finding: pre-check for existing pending invite to surface
+    // a friendly error instead of hitting invites_unique_pending_per_email_org
+    // (migration 0013 partial unique index on (email, org_id) WHERE accepted_at
+    // IS NULL). Without this pre-check, the constraint violation poisons the
+    // withDbSession transaction (db/user.ts:67); the action's catch returns the
+    // friendly error object, but transaction commit fails post-error and
+    // rethrows the original PostgresError past the action layer — surfacing as
+    // a 500 to the user. Pre-check avoids the constraint hit entirely so the
+    // transaction commits cleanly with the user-facing error returned.
+    const [existingPending] = await db
+      .select({ id: invites.id })
+      .from(invites)
+      .where(
+        and(
+          eq(invites.email, email),
+          eq(invites.orgId, profile.orgId),
+          isNull(invites.acceptedAt),
+        ),
+      );
+    if (existingPending) {
+      return {
+        error: "An invite for this email is already pending in this workspace.",
+      };
     }
 
     const token = randomBytes(32).toString("hex");

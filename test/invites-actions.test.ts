@@ -219,12 +219,38 @@ describe("createInvite() — branch coverage", () => {
     expect(mockInsert).not.toHaveBeenCalled();
   });
 
-  it("Test 6: workspace-only happy path → INSERT without team payload, returns {success, token}", async () => {
+  it("Test 6 (F2 Fix 3): duplicate pending invite → returns friendly error, no INSERT", async () => {
     mockWithAuthContext.mockImplementation(async (cb: any) =>
       cb(makeAuthCtx({ role: "lead", orgId: "org-1", id: "user-1", fullName: "Lead User" }))
     );
-    // Only the organizations SELECT runs (no teamId → skip teams existence check)
-    mockWhere.mockResolvedValueOnce([{ id: "org-1", name: "Acme" }]);
+    // Pre-check finds an existing pending invite (returns 1 row).
+    // Action should short-circuit with friendly error before any INSERT.
+    mockWhere.mockResolvedValueOnce([{ id: "existing-pending-invite-id" }]);
+
+    const result = await createInvite(makeFormData({
+      email: "alice@x.com",
+      role: "designer",
+    }));
+
+    expect(result).toEqual({
+      error: "An invite for this email is already pending in this workspace.",
+    });
+    // No INSERT fires (neither invite nor audit) — pre-check short-circuit
+    expect(mockInsert).not.toHaveBeenCalled();
+    expect(mockValues).not.toHaveBeenCalled();
+  });
+
+  it("Test 6b: workspace-only happy path → INSERT without team payload, returns {success, token}", async () => {
+    mockWithAuthContext.mockImplementation(async (cb: any) =>
+      cb(makeAuthCtx({ role: "lead", orgId: "org-1", id: "user-1", fullName: "Lead User" }))
+    );
+    // Two SELECTs run on workspace-only happy path (F2 Fix 3 added pre-check):
+    //   1. invites pre-check for duplicate pending invite (returns [] = no dup)
+    //   2. organizations name lookup
+    // (No teamId → teams existence check skipped.)
+    mockWhere
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ id: "org-1", name: "Acme" }]);
 
     const result = await createInvite(makeFormData({
       email: "alice@x.com",
@@ -272,9 +298,13 @@ describe("createInvite() — branch coverage", () => {
     mockWithAuthContext.mockImplementation(async (cb: any) =>
       cb(makeAuthCtx({ role: "lead", orgId: "org-1", id: "user-1", fullName: "Lead User" }))
     );
-    // Two SELECTs run: 1) teams existence check, 2) organizations name lookup
+    // Three SELECTs run on team-scoped happy path (F2 Fix 3 added pre-check):
+    //   1. teams existence check
+    //   2. invites pre-check for duplicate pending invite (returns [] = no dup)
+    //   3. organizations name lookup
     mockWhere
       .mockResolvedValueOnce([{ id: "team-1" }])
+      .mockResolvedValueOnce([])
       .mockResolvedValueOnce([{ id: "org-1", name: "Acme" }]);
 
     const result = await createInvite(makeFormData({
@@ -289,8 +319,8 @@ describe("createInvite() — branch coverage", () => {
     const token = (result as { token: string }).token;
     expect(token).toMatch(/^[a-f0-9]{64}$/);
 
-    // Pre-INSERT teams check fired (mockWhere was called for teams SELECT first)
-    expect(mockWhere).toHaveBeenCalledTimes(2);
+    // 3 SELECTs fired (F2 Fix 3 pre-check added between teams + organizations)
+    expect(mockWhere).toHaveBeenCalledTimes(3);
 
     // INSERT shape: team-scoped invite includes both columns
     const insertedRow = mockValues.mock.calls[0][0];
