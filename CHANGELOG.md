@@ -7,6 +7,12 @@ All notable changes are documented here. Update this file with every PR before m
 
 ---
 
+## 2026-05-05
+
+### Changed
+- bump the minor-and-patch group across 1 directory with 7 updates (PR #93)
+
+
 ## 2026-05-04 — F2 ships (0 P0/P1 from F1 introspection; manual QA gated to pre-F3) + 2 in-place rule strengthenings (no canon ratchet)
 
 F2 closes the F-arc's second item with **0 P0/P1 candidates surfaced from F1 introspection**. F2 PART 0 inventoried CI status across all 4 F1 substantive arc commits (all green on main; zero Playwright retries used; ~5m30-42s CI runtime stable; no flakes); reviewed production-behavior findings from F1 batches (G14 sign-out flow confirmed deliberate UX via component header read at recon; §6.6 invalid-role test confirmed defense-in-depth intentional; audit_log cleanup helper pattern works as-is; Supabase admin API transient flake did not reproduce in CI; lint baseline 30 unchanged); checked parking-lot for fix-now-vs-triage candidates (no F1-close adds demand F2 fix-now action). Net: 0 production-code fix candidates from F1 introspection. F2 came in as docs-only with the substantive "fixes" being introspection findings that confirmed nothing needed fixing. 1 commit (this docs sync).
