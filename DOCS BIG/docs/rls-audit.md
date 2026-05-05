@@ -1,21 +1,46 @@
 # Lane — RLS Audit
 
-**Date:** April 17, 2026 (original) — **April 29, 2026 (status update)**
+**Date:** April 17, 2026 (original) — **April 29, 2026 (#71 discovered)** — **May 5, 2026 (#71 resolved)**
 **Item:** 12 (Week 2)
-**Status:** ⚠️ **BLOCKED on #71** — see preamble below before acting on this doc.
+**Status:** ✅ **#71 RESOLVED** — RLS now fires for user paths. Migration backlog below is real defense-in-depth uplift again. See preamble.
 
 ---
 
-## ⚠️ April 29, 2026 — Preamble: this audit's premise is currently wrong
+## ✅ May 5, 2026 — Preamble: #71 resolved, this audit is actionable again
 
-A session-driven verification on 2026-04-29 discovered that **RLS is not firing for any user request today**. Both `withUserDb` and `withUserSession` (`db/user.ts`) correctly set the `app.current_user_id` GUC, but the underlying connection (`systemDb` via `DATABASE_URL`) authenticates as the Supabase `postgres` role, which is a Postgres SUPERUSER. Superusers bypass RLS automatically, before any policy fires. No `SET ROLE` exists anywhere in the connection chain.
+**TL;DR:** Between 2026-04-29 and 2026-05-05, RLS was decorative across all paths because the connection role had `BYPASSRLS=true` (Postgres `postgres` superuser). PR #94 (`6b4e17a1`) restored proper role-swap via `SET LOCAL ROLE authenticated` inside `withDbSession`. The migration backlog in this doc once again represents real defense-in-depth uplift.
 
-Implication for this doc:
-- The Tier 1 / Tier 2 route migration backlog is **not currently a security uplift** — migrating from `db` to `withUserDb` is a code-organization change until the role model is fixed.
-- The "policy gap check" recommended below was executed; results are inlined as a corrected coverage table (see "Coverage check — corrected" below).
-- Do not act on the migration plan in this doc until **issue #71** is resolved.
+### Timeline
 
-Filed as **issue #71** with three fix options + recommended sequence (regression test first, then `SET LOCAL ROLE authenticated;` in `withDbSession`, then caller audit, then this doc's backlog).
+| Date | Event | Implication for this doc |
+|---|---|---|
+| 2026-04-17 | Audit written assuming RLS was load-bearing | Migration plan was correct in principle |
+| 2026-04-29 | Session verification discovered #71 — superuser role bypassing all RLS | Backlog became code-organization-only, not security uplift |
+| 2026-05-05 | PR #94 merged — `SET LOCAL ROLE authenticated` restored in `withDbSession` | Backlog is security-relevant again; act on it |
+
+### Post-#94 status
+
+- **RLS now fires correctly for user paths.** `withUserDb` / `withUserSession` from `db/user.ts` both set the `app.current_user_id` GUC AND swap to the `authenticated` role inside the transaction. Policies fire as designed.
+- **System paths still bypass RLS by design.** Crons, auth bootstrap, background jobs, and other system-level callers continue to use `import { db } from "@/db"` — these don't carry user context and shouldn't be filtered by RLS.
+- **The Tier 1 / Tier 2 route migration backlog below is genuine defense-in-depth.** Each migrated user-facing route gains policy enforcement at the database layer, complementing app-code authorization.
+
+### Coverage table correction
+
+The original audit flagged 11 tables as "RLS-uncovered." The 2026-04-29 verification discovered that **8 of those 11 tables are actually covered by migration 0009** (`cycles`, `stickies`, `published_views`, `initiatives`, `notification_preferences`, `activity_log`, `iterations`, `project_members`). The corrected coverage table is inlined below in section "Tables potentially missing RLS — checked April 29, 2026."
+
+### Outstanding gaps (not closed by #94)
+
+| Tracking issue | Scope |
+|---|---|
+| **#95** (P0) | 3 tables with no RLS at all: `notifications` (high — user-private content), `workspace_members` (high — membership enumeration), `stream_guests` (medium — invite mappings). Pattern: `ALTER TABLE ... ENABLE ROW LEVEL SECURITY` + policies mirroring app-code authorization. |
+| **#96** | Lockdown documentation comments on `audit_log` and `waitlist_approvals` (both have RLS enabled with zero policies + `REVOKE UPDATE/DELETE` — intentional service-role-only lockdown, but no SQL comment confirming intent). |
+| **#42** | Migrate user-facing `@/db` callers to `withUserDb`/`withUserSession`. 28 files identified below. Lint rule currently at `warn`; flip to `error` after migration completes. |
+
+### How to read this doc going forward
+
+1. Skip to **"Coverage check — corrected"** for the actual table-level policy state as of 2026-04-29.
+2. Use **"Route inventory — 28 files on system role"** as the migration backlog for #42.
+3. Treat the original "Tier 1 / Tier 2" prioritization as still correct — write paths first, read paths next.
 
 ---
 
