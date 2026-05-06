@@ -120,6 +120,13 @@
       "when": 1778008848612,
       "tag": "0016_audit_log_waitlist_lockdown_comments",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1778008849612,
+      "tag": "0017_audit_log_insert_policy",
+      "breakpoints": true
     }
   ]
 }
