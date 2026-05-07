@@ -228,11 +228,40 @@ These rules were developed across the April 14-16, 2026 sessions. They exist bec
   COMMENT ON FUNCTION) that future readers and tools (psql \d+,
   Supabase Studio, Drizzle introspection) treat as authoritative.
 
-  Empirical case at 10 instances total (4 type-drift + 2 preventive
-  cases + 4 sub-class B behavior/comment drift). Canon-16's
+  Empirical case at 17 instances total (4 type-drift + 2 preventive
+  cases + 11 sub-class B behavior/comment drift). Canon-16's
   expansion to encompass durable-state documentation drift extends
   the rule's surface from "code as source-of-truth" to "all
   durable artifacts as source-of-truth interfaces."
+
+### Pre-composition recon on architecture-sensitive surfaces
+
+Before composing changes to migrations, RLS policies, schema, or
+durable database-side documentation (COMMENT ON TABLE / COLUMN /
+FUNCTION), run `git fetch origin main && git log HEAD..origin/main`
+to surface unmerged collaborator commits the current context window
+may not include.
+
+Trigger: any Claude Code session composing against a working tree
+on an architecture-sensitive surface, where collaborators (other
+Claude Code sessions, human engineers, automation) may have landed
+work the current session did not see.
+
+Failure mode prevented: mid-session collaborator-PR collision.
+Three documented instances:
+- April 19 pre-A1 5-PR reconciliation.
+- PR #94 downstream impact requiring F2 EXTENDED Tier 2.
+- PR #96 collision with draft migration 0016 requiring Path B
+  rebase + renumber 0016 → 0017.
+
+Cross-reference: sibling to canon-16 sub-class B. Rule 18 prevents
+collisions via pre-composition recon. Canon-16 sub-class B
+reconciles them when prevention failed or wasn't applied. Both
+belong on the canon; they cover different points in the timeline.
+
+Rule established 2026-05-07 after the 3rd documented collision
+(PR #96 vs draft migration 0016 at 2026-05-06 Tier 2
+reconciliation) reached the codification trigger.
 
 ### Blocker-gated cleanup before spine work
 

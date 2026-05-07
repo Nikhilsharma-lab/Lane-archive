@@ -106,6 +106,12 @@ Both 0018 + 0019 manually applied to lane dev via throwaway tsx scripts because 
 - `notifications` + `stream_guests` SELECT/INSERT/UPDATE/DELETE policies: RLS enabled (per 0018 backfill) but no policies. No current action paths read these under authenticated.
 - Issue #42 route migration backlog: 32 user-facing files using `@/db` directly; per Lane's documented pattern (page renders bypass RLS by design), these are NOT technical debt — they're working-as-designed.
 
+### Canon-16 counter resync + Rule 18 codified
+
+- **Canon-16 counter resync (`10 → 17`)**: WORKING-RULES.md:231 + CLAUDE.md (3 occurrences) + CHANGELOG.md 2026-05-06 entry + ROADMAP.md (2 occurrences) all carried the stale `4+2+4` breakdown while the canon-16 sub-class B narrative at WORKING-RULES.md:175+ documents Tier 2's "9th + 10th + 11th instances of sub-class B." Total empirical case = 4 type-drift + 2 preventive + 11 sub-class B = **17 instances**. The drift was itself a canon-16 sub-class B instance (durable summary stale; durable narrative current).
+- **Rule 18 codified**: "Pre-composition recon on architecture-sensitive surfaces." 3rd documented mid-session collaborator-PR collision (PR #96 vs draft migration 0016 at 2026-05-06 Tier 2 reconciliation) reached the codification trigger named at the 2026-05-06 entry below. Required action: `git fetch origin main && git log HEAD..origin/main` before composing changes to migrations / RLS policies / schema / durable database-side documentation. Sibling to canon-16 sub-class B: Rule 18 prevents collisions; sub-class B reconciles them when prevention failed or wasn't applied.
+- **Canon ratchets 17 → 18 top-level rules / sub-bullets**.
+
 
 ## 2026-05-06 — F2 EXTENDED: Tier 2 SHIPPED + Tier 3 surfaced + RLS Audit Arc planned (Path 3 lock)
 
@@ -176,7 +182,7 @@ Tier 3 NOT addressed as another tier-by-tier hotfix. Underlying gap is systemati
 1. F2 EXTENDED Tier 2 SHIPPED at `d44e6ca`; Tier 3 surfaced; RLS audit arc planned as next major work per Path 3 lock.
 2. RLS Policy Audit Arc planning needed (next session); existing `DOCS BIG/docs/rls-audit.md` needs status refresh; tables likely affected (profiles UPDATE confirmed; workspace_members + organizations + invites + others need verification).
 3. Mid-session collaborator-PR collision **3rd documented instance** with most consequential collision yet. Codification trigger reached. Possible WORKING-RULES addition at next discipline canon review: "pre-composition recon must include `git fetch + git log origin/main` to surface recent collaborator commits on architecture-sensitive surfaces (migrations, RLS, schema, durable in-database state)."
-4. Canon-16 sub-class B **9th + 10th + 11th instances** empirically validated at Tier 2 (auth.uid() helper-choice catch + pgtap scenario c invariant correction + PR #96 COMMENT ON TABLE durable-state documentation drift). Empirical case at 10 instances total. Canon-16 surface widened from "code as source-of-truth" to "all durable artifacts as source-of-truth interfaces." Discipline canon stays at 17 — in-place strengthening only.
+4. Canon-16 sub-class B **9th + 10th + 11th instances** empirically validated at Tier 2 (auth.uid() helper-choice catch + pgtap scenario c invariant correction + PR #96 COMMENT ON TABLE durable-state documentation drift). Empirical case at 17 instances total. Canon-16 surface widened from "code as source-of-truth" to "all durable artifacts as source-of-truth interfaces." Discipline canon stays at 17 — in-place strengthening only.
 5. PR #96 COMMENT ON TABLE audit_log superseded by Tier 2's COMMENT correction in migration 0017; both authors' contributions preserved.
 6. `DOCS BIG/docs/rls-audit.md` has stale "BLOCKED on #71" preambles; needs refresh.
 7. CI status at session close: `d44e6ca` CI red on Tier 3 surface; F-arc CI baseline NOT YET RESTORED; re-verify hypothesis at RLS Audit Arc planning session start.
