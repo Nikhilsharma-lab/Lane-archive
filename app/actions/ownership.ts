@@ -10,6 +10,7 @@ import {
   ownershipTransferConfirmationEmail,
 } from "@/lib/email/templates";
 import { withAuthContext } from "@/lib/auth-context";
+import { tier3log, tier3errorPayload } from "@/lib/debug-tier3";
 
 // Spec §9 — workspace ownership transfer flow.
 // Wraps migration 0014's transfer_workspace_ownership SECURITY DEFINER RPC.
@@ -33,14 +34,23 @@ const RPC_ERROR_MAPPING = new Map<string, string>([
 ]);
 
 export async function transferOwnership(formData: FormData) {
+  tier3log("transferOwnership:entry", { keys: Array.from(formData.keys()) });
   const result = await withAuthContext(async ({ profile, db }) => {
+    tier3log("transferOwnership:auth-context-entered", {
+      user_id: profile.id,
+      profile_role: profile.role,
+      org_id: profile.orgId,
+    });
+
     const newOwnerUserId = formData.get("newOwnerUserId") as string | null;
     const demoteToRaw = (formData.get("demoteTo") as string | null) ?? "admin";
 
     if (!newOwnerUserId) {
+      tier3log("transferOwnership:early-return-no-target", {});
       return { error: "Select a person to transfer ownership to." };
     }
     if (!VALID_DEMOTE_ROLES.includes(demoteToRaw as ValidDemoteRole)) {
+      tier3log("transferOwnership:early-return-invalid-demote", { demoteToRaw });
       return { error: "Invalid demote target." };
     }
     const demoteTo = demoteToRaw as ValidDemoteRole;
@@ -54,7 +64,15 @@ export async function transferOwnership(formData: FormData) {
       .from(workspaceMembers)
       .where(eq(workspaceMembers.workspaceId, profile.orgId));
 
+    tier3log("transferOwnership:member-count", {
+      found: !!memberRow,
+      count: memberRow?.memberCount ?? null,
+    });
+
     if (!memberRow || memberRow.memberCount < 2) {
+      tier3log("transferOwnership:early-return-sole-member", {
+        count: memberRow?.memberCount ?? null,
+      });
       return {
         error:
           "You need at least one other workspace member before you can transfer ownership.",
@@ -74,9 +92,17 @@ export async function transferOwnership(formData: FormData) {
           ${demoteTo}::text
         )`
       );
+      // Per STOP 1 user guidance #2: log FULL rows[0] not just .success.
+      // If RPC silently returns extra fields or different shape under
+      // auth.uid()=NULL path, we want to see it.
+      tier3log("transferOwnership:rpc-rows", {
+        length: (rows as unknown as Array<unknown>).length,
+        row_0: (rows as unknown as Array<Record<string, unknown>>)[0] ?? null,
+      });
       const row = (rows as unknown as Array<{ success: boolean; message: string }>)[0];
       rpcResult = row;
     } catch (err) {
+      tier3log("transferOwnership:rpc-catch", tier3errorPayload(err));
       // Actual DB-level throw (connection issue, type error). Validation
       // failures do NOT reach here — migration 0014 RPC uses RETURN QUERY
       // SELECT false, msg rather than RAISE EXCEPTION; gate failures land
@@ -97,6 +123,10 @@ export async function transferOwnership(formData: FormData) {
     }
 
     if (!rpcResult?.success) {
+      tier3log("transferOwnership:rpc-non-success", {
+        success: rpcResult?.success ?? null,
+        message: rpcResult?.message ?? null,
+      });
       // Gate failure: RPC returned success=false with diagnostic message
       // (migration 0014's RETURN QUERY pattern, not RAISE EXCEPTION).
       // Map gate 2/3/4 messages to spec §9.5 UX copy via O(1) exact-match
@@ -120,6 +150,10 @@ export async function transferOwnership(formData: FormData) {
       };
     }
 
+    tier3log("transferOwnership:rpc-success", {
+      message: rpcResult?.message ?? null,
+    });
+
     // Post-success notification email (spec §9.7). Fire-and-forget — never
     // block redirect on email send. Resilient to email/profile gaps:
     // missing fields fall back to safe defaults rather than skipping send.
@@ -131,6 +165,13 @@ export async function transferOwnership(formData: FormData) {
       .select()
       .from(organizations)
       .where(eq(organizations.id, profile.orgId));
+
+    tier3log("transferOwnership:post-rpc-fetch", {
+      new_owner_profile_found: !!newOwnerProfile,
+      new_owner_email: newOwnerProfile?.email ?? null,
+      workspace_found: !!workspace,
+      workspace_owner_id: workspace?.ownerUserId ?? null,
+    });
 
     if (newOwnerProfile?.email && workspace) {
       sendEmail({
@@ -171,8 +212,14 @@ export async function transferOwnership(formData: FormData) {
       eventType: "ownership.transfer.notification.sent",
       eventData: { recipients: ["new_owner", "old_owner"] },
     });
+    tier3log("transferOwnership:insert-audit-log-completed", {});
 
+    tier3log("transferOwnership:returning-success", {});
     return { success: true as const };
+  });
+
+  tier3log("transferOwnership:after-auth-context", {
+    result_keys: result && typeof result === "object" ? Object.keys(result) : null,
   });
 
   // AuthContextError narrow (matches createInvite/acceptInvite pattern).
@@ -184,6 +231,7 @@ export async function transferOwnership(formData: FormData) {
   // redirect's NEXT_REDIRECT throw doesn't roll back the RPC's already-
   // committed transaction.
   if ("success" in result && result.success) {
+    tier3log("transferOwnership:redirecting-to-dashboard", {});
     revalidatePath("/dashboard");
     revalidatePath("/settings");
     redirect("/dashboard");

@@ -13,6 +13,7 @@ import { eq, and, sql } from "drizzle-orm";
 import { sendEmail } from "@/lib/email";
 import { memberRemovedEmail } from "@/lib/email/templates";
 import { withAuthContext } from "@/lib/auth-context";
+import { tier3log, tier3errorPayload } from "@/lib/debug-tier3";
 
 // Spec §10 (leaveWorkspace) + §11 (removeMember).
 // Both flows perform the same 3-table coordinated mutation:
@@ -57,7 +58,14 @@ import { withAuthContext } from "@/lib/auth-context";
 const ADMIN_OR_OWNER = ["admin", "owner"] as const;
 
 export async function leaveWorkspace(_formData: FormData) {
+  tier3log("leaveWorkspace:entry", {});
   const result = await withAuthContext(async ({ profile, db }) => {
+    tier3log("leaveWorkspace:auth-context-entered", {
+      user_id: profile.id,
+      profile_role: profile.role,
+      org_id: profile.orgId,
+    });
+
     // Fetch caller's workspace_members row — source of truth for role
     // checks (workspace_members.role, NOT profiles.role; see top-of-file
     // role-source comment).
@@ -71,10 +79,16 @@ export async function leaveWorkspace(_formData: FormData) {
         ),
       );
 
+    tier3log("leaveWorkspace:caller-membership", {
+      found: !!callerMembership,
+      role: callerMembership?.role ?? null,
+    });
+
     // Defensive: profile exists but workspace_members row doesn't —
     // bootstrap drift case (shouldn't happen normally, but partial
     // cleanup or pre-C1 ghost-profiles could create it).
     if (!callerMembership) {
+      tier3log("leaveWorkspace:early-return-membership-not-found", {});
       return { error: "Membership not found." };
     }
 
@@ -86,6 +100,7 @@ export async function leaveWorkspace(_formData: FormData) {
         eventType: "member.self_remove.blocked_owner",
         eventData: { user_id: profile.id },
       });
+      tier3log("leaveWorkspace:owner-blocked-audit-completed", {});
       return {
         error:
           "You're the workspace owner. Transfer ownership before leaving.",
@@ -98,6 +113,11 @@ export async function leaveWorkspace(_formData: FormData) {
       .from(organizations)
       .where(eq(organizations.id, profile.orgId));
 
+    tier3log("leaveWorkspace:workspace-fetch", {
+      found: !!workspace,
+      name: workspace?.name ?? null,
+    });
+
     try {
       // 3-table mutation, atomic via outer withDbSession transaction.
       await db
@@ -108,12 +128,16 @@ export async function leaveWorkspace(_formData: FormData) {
             eq(workspaceMembers.userId, profile.id),
           ),
         );
+      tier3log("leaveWorkspace:delete-workspace_members-completed", {
+        target_id: profile.id,
+      });
 
       // project_members.user_id → profiles.id ON DELETE CASCADE, but
       // we're not deleting profiles. Explicit DELETE per spec §10.3.
       // Lane is single-workspace-per-user, so user_id alone scopes
       // correctly to the current workspace's teams.
       await db.delete(teamMemberships).where(eq(teamMemberships.userId, profile.id));
+      tier3log("leaveWorkspace:delete-team_memberships-completed", {});
 
       // Soft-delete: KEEP profiles row, mark left_at to preserve
       // historical Request/comment/decision_log references (spec §10.3).
@@ -121,6 +145,9 @@ export async function leaveWorkspace(_formData: FormData) {
         .update(profiles)
         .set({ leftAt: sql`now()` })
         .where(eq(profiles.id, profile.id));
+      tier3log("leaveWorkspace:update-profiles-leftAt-completed", {
+        target_id: profile.id,
+      });
 
       await db.insert(auditLog).values({
         workspaceId: profile.orgId,
@@ -128,7 +155,9 @@ export async function leaveWorkspace(_formData: FormData) {
         eventType: "member.self_remove.succeeded",
         eventData: { workspace_name: workspace?.name ?? null },
       });
+      tier3log("leaveWorkspace:insert-audit-log-completed", {});
     } catch (err) {
+      tier3log("leaveWorkspace:catch", tier3errorPayload(err));
       const msg = err instanceof Error ? err.message : String(err);
       console.error("[leaveWorkspace] mutation failed:", {
         actor_user_id: profile.id,
@@ -141,7 +170,12 @@ export async function leaveWorkspace(_formData: FormData) {
       };
     }
 
+    tier3log("leaveWorkspace:returning-success", {});
     return { success: true as const };
+  });
+
+  tier3log("leaveWorkspace:after-auth-context", {
+    result_keys: result && typeof result === "object" ? Object.keys(result) : null,
   });
 
   if (result && typeof result === "object" && "status" in result) {
@@ -152,6 +186,7 @@ export async function leaveWorkspace(_formData: FormData) {
     // R3 lock: redirect to /signup (closest existing route with the
     // spec's "Sign up for a new workspace" CTA semantics). Bespoke
     // /left-workspace route deferred to Phase D2.
+    tier3log("leaveWorkspace:redirecting-to-signup", {});
     revalidatePath("/signup");
     redirect("/signup");
   }
@@ -160,16 +195,25 @@ export async function leaveWorkspace(_formData: FormData) {
 }
 
 export async function removeMember(formData: FormData) {
+  tier3log("removeMember:entry", { keys: Array.from(formData.keys()) });
   const result = await withAuthContext(async ({ profile, db }) => {
+    tier3log("removeMember:auth-context-entered", {
+      user_id: profile.id,
+      profile_role: profile.role,
+      org_id: profile.orgId,
+    });
+
     const targetUserId = formData.get("targetUserId") as string | null;
 
     if (!targetUserId) {
+      tier3log("removeMember:early-return-no-target", {});
       return { error: "Select a member to remove." };
     }
 
     // Spec §11.2: self-removal is §10's leaveWorkspace flow.
     // Free check (no DB call) — runs before caller membership fetch.
     if (targetUserId === profile.id) {
+      tier3log("removeMember:early-return-self", {});
       return { error: "Use Leave workspace to remove yourself." };
     }
 
@@ -185,12 +229,21 @@ export async function removeMember(formData: FormData) {
         ),
       );
 
+    tier3log("removeMember:caller-membership", {
+      found: !!callerMembership,
+      role: callerMembership?.role ?? null,
+    });
+
     if (
       !callerMembership ||
       !ADMIN_OR_OWNER.includes(
         callerMembership.role as (typeof ADMIN_OR_OWNER)[number],
       )
     ) {
+      tier3log("removeMember:early-return-not-admin", {
+        callerMembership_present: !!callerMembership,
+        role: callerMembership?.role ?? null,
+      });
       return { error: "Only admins or the owner can remove members." };
     }
 
@@ -205,7 +258,13 @@ export async function removeMember(formData: FormData) {
         ),
       );
 
+    tier3log("removeMember:target-membership", {
+      found: !!target,
+      role: target?.role ?? null,
+    });
+
     if (!target) {
+      tier3log("removeMember:early-return-target-not-found", {});
       return { error: "Member not found in this workspace." };
     }
 
@@ -220,6 +279,7 @@ export async function removeMember(formData: FormData) {
           target_user_id: targetUserId,
         },
       });
+      tier3log("removeMember:owner-blocked-audit-completed", {});
       return {
         error: "Cannot remove the workspace owner. Transfer ownership first.",
       };
@@ -237,6 +297,12 @@ export async function removeMember(formData: FormData) {
       .from(organizations)
       .where(eq(organizations.id, profile.orgId));
 
+    tier3log("removeMember:pre-mutation-fetch", {
+      target_profile_found: !!targetProfile,
+      target_email: targetProfile?.email ?? null,
+      workspace_found: !!workspace,
+    });
+
     try {
       // Same 3-table mutation as leaveWorkspace, targeting targetUserId.
       await db
@@ -247,15 +313,22 @@ export async function removeMember(formData: FormData) {
             eq(workspaceMembers.userId, targetUserId),
           ),
         );
+      tier3log("removeMember:delete-workspace_members-completed", {
+        target_id: targetUserId,
+      });
 
       await db
         .delete(teamMemberships)
         .where(eq(teamMemberships.userId, targetUserId));
+      tier3log("removeMember:delete-team_memberships-completed", {});
 
       await db
         .update(profiles)
         .set({ leftAt: sql`now()` })
         .where(eq(profiles.id, targetUserId));
+      tier3log("removeMember:update-profiles-leftAt-completed", {
+        target_id: targetUserId,
+      });
 
       await db.insert(auditLog).values({
         workspaceId: profile.orgId,
@@ -267,7 +340,9 @@ export async function removeMember(formData: FormData) {
           target_email: targetProfile?.email ?? null,
         },
       });
+      tier3log("removeMember:insert-audit-log-completed", {});
     } catch (err) {
+      tier3log("removeMember:catch", tier3errorPayload(err));
       const msg = err instanceof Error ? err.message : String(err);
       console.error("[removeMember] mutation failed:", {
         actor_user_id: profile.id,
@@ -297,7 +372,12 @@ export async function removeMember(formData: FormData) {
       });
     }
 
+    tier3log("removeMember:returning-success", {});
     return { success: true as const };
+  });
+
+  tier3log("removeMember:after-auth-context", {
+    result_keys: result && typeof result === "object" ? Object.keys(result) : null,
   });
 
   if (result && typeof result === "object" && "status" in result) {
@@ -308,6 +388,7 @@ export async function removeMember(formData: FormData) {
     // R4 lock: revalidate the members list + dashboard settings,
     // return {success: true} for inline UI confirmation. Admin
     // stays on /settings/members.
+    tier3log("removeMember:revalidating", {});
     revalidatePath("/settings/members");
     revalidatePath("/settings");
     return { success: true };
