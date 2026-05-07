@@ -127,6 +127,20 @@
       "when": 1778008849612,
       "tag": "0017_audit_log_insert_policy",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1778148175190,
+      "tag": "0018_workspace_members_rls_policies",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1778150327627,
+      "tag": "0019_is_workspace_admin_helper_high1_fix",
+      "breakpoints": true
     }
   ]
 }

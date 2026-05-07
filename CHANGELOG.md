@@ -7,6 +7,106 @@ All notable changes are documented here. Update this file with every PR before m
 
 ---
 
+## 2026-05-07 — F2 EXTENDED Tier 3 + Tier 4 RESOLVED: workspace_members RLS + is_workspace_admin helper (Q-DIAG-3 lock relaxed via premise inversion; F-arc CI baseline RESTORED)
+
+**F-arc CI baseline restored locally.** Tier 3 + Tier 4 closed via diagnostic + 2 migrations. All 4 originally-failing e2e tests now pass cleanly. Auth Arc Q-AUTH-4/5/6 lock decisions unblocked next.
+
+### Diagnostic narrative (Tier 3 root cause)
+
+Prior session's RLS Audit Arc PLANNING marked working hypothesis (HIGH-1 profiles UPDATE policy enum mismatch) as REFUTED for d2/d3 + PARTIAL for d1 at STOP 4. Path α' (pause arc; run diagnostic) locked. This session:
+
+1. Instrumented `lib/auth-context.ts` + `app/actions/members.ts` + `app/actions/ownership.ts` with `[TIER3:*]` console.error logging gated behind `LANE_DEBUG_TIER3=1` env flag (commit `5ee1230`)
+2. Ran d1/d2/d3 e2e with instrumentation; all 4 failing tests showed identical pattern at runtime-state probe: role swap + GUC + helpers + profile fetch ALL working; first `workspace_members` SELECT under authenticated returned empty silently
+3. SQL probe verified: `workspace_members` + `notifications` + `stream_guests` all have RLS enabled in Lane Dev (live state) but zero policies; same proximate mechanism (PostgreSQL RLS-enabled-no-policies default-deny per docs)
+4. Diagnosed: Issue #95 IS Tier 3 root cause for 3 of 4 tests (d1's visibility + d2 transfer + d2 audit + d3 redirect). `workspace_members` SELECT under authenticated returns empty; actions early-return without throwing; no console.error from action layer
+
+### Tier 3 fix — migration 0018
+
+`db/migrations/0018_workspace_members_rls_policies.sql` (~75 LOC SQL):
+- Idempotent ENABLE ROW LEVEL SECURITY backfill on `workspace_members` + `notifications` + `stream_guests` (no-op against live state — already enabled via Studio UI; explicit in repo for source-of-truth + Lane App production deploy consistency)
+- `workspace_members_select_own_workspace` policy: `USING (workspace_id = public.current_app_org_id())` — Pattern A from rls-audit.md
+- `workspace_members_delete_own_workspace` policy: same predicate; permissive workspace-scoped (locked at Tier 3 STOP 4 design constraint #1 option (c)) — fine-grained admin/self enforcement at app layer per Lane's documented page-vs-action pattern
+- INSERT/UPDATE policies absent: `workspace_members` mutations go via SECURITY DEFINER RPCs (bootstrap, accept_invite, transfer_ownership) which bypass RLS
+- COMMENT ON TABLE for psql/Studio/Drizzle-introspection durability
+
+### Tier 4 surface — HIGH-1 reconfirmed empirically
+
+After 0018 applied, d1 happy-remove progressed past the workspace_members visibility check but failed on `profile.leftAt` assertion. Empirical evidence: HIGH-1 (profiles UPDATE policy `current_app_role() = 'admin'`) IS actively-broken — owner-as-actor (profile.role='lead' from Lane bootstrap default) UPDATEing target's profile.left_at falls through to USING-clause silent 0-row when target.id ≠ actor.id and actor.role ≠ 'admin'.
+
+Tier 4 = HIGH-1 with revised framing: NOT the unifying Tier 3 cause (3 of 4 tests pass after Tier 3 fix), but the active blocker for d1's soft-delete assertion specifically.
+
+### Q-DIAG-5 LOCKED Path Y(a) — Q-DIAG-3 lock-relaxation
+
+Q-DIAG-3 was locked at STOP 4 (post-probe) as **"FOLD with workspace_members-only scope"** based on the working belief that Tier 3 fix would close all 4 failing tests. That belief inverted empirically when Tier 4 surfaced. Q-DIAG-5 relaxed Q-DIAG-3 with explicit grounding:
+
+- **Premise inversion (not convenience):** the lock's underlying assumption was empirically falsified, not "we'd rather not stop here."
+- **"Actively broken vs latent" criterion:** HIGH-1 is now actively-broken (d1 fails); HIGH-2 firing × 4 (idea_validations, figma_connections, proactive_alerts, invites) remain accidentally-passing via owners-as-'lead' bootstrap; HIGH-2 inert × 3 (weekly_digests trio); NAV-ANOMALY × 3 (functionally inert via auth.uid()=NULL); 0014 RPC auth.uid() (masked by app-layer admin gate). These stay parking-lot.
+- **Path 3 framing preserved:** closing the OBSERVABLE chain (HIGH-1 fix bounded by being the SOLE active break) is structurally different from "another tier-by-tier hotfix." Path X (defer HIGH-1) would have been morally tier-by-tier; Path Y(a) closes the chain.
+- **Discipline cost acknowledged:** lock-relaxation precedent now exists. Future sessions citing "Q-DIAG-3 was relaxed at 2026-05-07" must also cite the premise-inversion criterion. The lock-relaxation is not normalized — it's empirically grounded and bounded.
+
+### Tier 4 fix — migration 0019
+
+`db/migrations/0019_is_workspace_admin_helper_high1_fix.sql` (~50 LOC SQL):
+- `public.is_workspace_admin(uuid)` SECURITY DEFINER helper: returns true if `current_app_user_id()` has `workspace_members.role IN ('owner', 'admin')` for the given workspace_id. Bypasses RLS for the workspace_members lookup (avoids recursion + lifts 0018's SELECT visibility gate for this controlled function).
+- REVOKE ALL FROM PUBLIC + GRANT EXECUTE TO authenticated.
+- DROP+CREATE `profiles_update_self_or_admin` policy: replaces functional `current_app_role() = 'admin'` with structural `is_workspace_admin(org_id)`. TO clause tightened from `public` to `authenticated` (matches 0017 + 0018 canonical post-discipline pattern).
+- HIGH-2 functional-admin policies (7 policies) NOT touched — accidentally-pass via `is_current_org_privileged()` accepting 'lead' OR 'admin'; deferred to RLS Architectural Cleanup Arc per Q-DIAG-5 "actively broken vs latent" criterion.
+
+### Verification
+
+- pgtap: 9 file suites green; 77 cumulative assertions including 9 new on 0018 + 8 new on 0019
+- Unit tests: 219/219 (no regression)
+- e2e d1 happy-remove: PASS (Tier 4 closed)
+- e2e d2 (4 tests) + d3 (2 tests): all PASS (no regression from helper)
+- Post-revert byte-equivalence: e2e re-run after instrumentation revert, all 7 in-scope tests still green
+
+### Migration apply path (canon-16 16th instance documented)
+
+Both 0018 + 0019 manually applied to lane dev via throwaway tsx scripts because drizzle-kit migrate silent-skips policy-only / function-only migrations (Lane's known pattern; first established at B3/B4; reinforced at 0017 Tier 2; now at 0018 + 0019). The migration files are repo source-of-truth; Lane App production deploy will need same manual application path.
+
+**Canon-16 sub-class B 16th instance CONFIRMED EMPIRICALLY** at Step 4 SQL probe: `workspace_members` + `notifications` + `stream_guests` had RLS enabled in live Lane Dev but no migration in repo enabled them. Drift between live DB enforcement-state and repo migrations. 0018's idempotent ENABLE ROW LEVEL SECURITY backfill closes the drift for all 3 tables.
+
+### Discipline notes
+
+- **Working Rule 9 (programmatic smoke) operative discipline.** 3 tests × 30s instrumented runs surfaced divergence point per test. SQL probe confirmed proximate mechanism. Post-revert e2e empirically verified byte-equivalence. Pattern: instrument → run → capture → diagnose → fix → revert → verify.
+- **Working Rule 1 applications:** re-uses `current_app_org_id()` + `current_app_user_id()` helpers from migration 0005; SECURITY DEFINER pattern matches existing helpers; pgtap canonical structure reused from 0017 + 0018; migration scaffold pattern reused; rls-audit.md Pattern A applied. ~14th-15th application count tracked (HIGH activity this arc).
+- **Canon-16 16th instance** (sub-class B): live-DB-vs-repo enforcement-state drift on `workspace_members` RLS. 17th instance candidate: refuted-then-partially-reconfirmed hypothesis pattern (HIGH-1 was REFUTED at planning STOP 4 as Tier 3 cause; reconfirmed at this session's intermediate STOP as Tier 4 cause for d1 specifically — same mechanic, different observable, different blast radius). Worth noting at next discipline canon review: "refuted hypotheses can be partially correct; treat refutation as 'doesn't explain THIS observation' not 'this mechanic isn't broken'."
+- **Sub-class A 12th instance:** pgtap 0019 fixture initially had a sentinel INSERT into profiles with `gen_random_uuid()` for `id` without corresponding auth.users row — FK violation caught at first test run; fixed by removing the sentinel. Schema-knowledge gap caught at recon-replacement time (same class as B1 PL/pgSQL ambiguity).
+- **Discipline canon stays at 17** — no new codifications; canon-16 + Working Rule 9 + Working Rule 1 got empirical-case strengthening in-place this arc.
+
+### Pre-push CI status check
+
+- 47 runs codified at session start (per 2026-05-06 close); 48th run observational at this session's STOP 0 (no commits, no push)
+- **49th run at this session-close push** (push-to-fix-red-CI variant; F-arc CI baseline currently red on Tier 3; this push intends to restore green); 3 commits bundled (`5ee1230` instrumentation + Commit 2 fix + Commit 3 revert)
+
+### Files in fix commit (Commit 2)
+
+- `db/migrations/0018_workspace_members_rls_policies.sql` (NEW)
+- `db/migrations/meta/0018_snapshot.json` (NEW)
+- `db/migrations/0019_is_workspace_admin_helper_high1_fix.sql` (NEW)
+- `db/migrations/meta/0019_snapshot.json` (NEW)
+- `db/migrations/meta/_journal.json` (modified — idx=18 + idx=19 added)
+- `test/sql/test_migration_0018_workspace_members_rls_policies.sql` (NEW)
+- `test/sql/test_migration_0019_is_workspace_admin_helper_high1_fix.sql` (NEW)
+- `CHANGELOG.md` (this entry)
+- `DOCS BIG/docs/ROADMAP.md` (Next session pointer + parking-lot updates)
+
+### Files in revert commit (Commit 3)
+
+- `lib/auth-context.ts` (revert instrumentation; entry/probe/get-user/profile-fetch tier3log calls + sql import removed)
+- `app/actions/members.ts` (revert instrumentation in leaveWorkspace + removeMember)
+- `app/actions/ownership.ts` (revert instrumentation in transferOwnership)
+- `lib/debug-tier3.ts` **KEPT** as permanent helper per Q-DIAG-4 lock (Working Rule 1 asset preservation; env-flag-gated no-op when LANE_DEBUG_TIER3 unset; reusable for future Tier-N+ diagnostics)
+
+### What's NOT in this fix (deferred to RLS Architectural Cleanup Arc)
+
+- HIGH-2 functional-admin policies (7 — idea_validations, figma_connections, weekly_digests×3, proactive_alerts, invites): conceptually drift from C4 enum-overlap rule but accidentally-pass at runtime via owners-as-'lead' bootstrap satisfying `is_current_org_privileged()`. Future-compat risk: if profiles.role bootstrap default changes, all 7 silently break.
+- NAV-ANOMALY × 3 (`members_see_team_streams`, `admins_see_all`, `guests_see_invited_streams` in supabase/migrations/20260412_nav_schema.sql): use `auth.uid()` direct; functionally inert in Lane runtime (auth.uid() = NULL under withDbSession). Effective requests SELECT stack collapses to `requests_org_access` (0005). Design intent (role-differentiated team/admin/guest visibility) silently undelivered in current Lane runtime.
+- Migration 0014 `transfer_workspace_ownership` RPC: gate 2 caller-validation uses `auth.uid()` direct (decorative under PR #94 role swap; gate accidentally passes because `current_owner_id != NULL` evaluates to NULL → IF treats as false). audit_log INSERT inside RPC captures actor_user_id = NULL. Masked by app-layer admin gate; not a current security exploit but defense-in-depth gone.
+- `notifications` + `stream_guests` SELECT/INSERT/UPDATE/DELETE policies: RLS enabled (per 0018 backfill) but no policies. No current action paths read these under authenticated.
+- Issue #42 route migration backlog: 32 user-facing files using `@/db` directly; per Lane's documented pattern (page renders bypass RLS by design), these are NOT technical debt — they're working-as-designed.
+
+
 ## 2026-05-06 — F2 EXTENDED: Tier 2 SHIPPED + Tier 3 surfaced + RLS Audit Arc planned (Path 3 lock)
 
 **F2 EXTENDED continued — Tier 2 reconciliation arc completed; Tier 3 surfaced; RLS Policy Audit Arc planned as next major work.** This session's work pivots the F-arc structure: Tier 2's audit_log RLS gap from PR #94 is CLOSED, but the deeper systemic gap (RLS policies authored pre-discipline) is now visible as Tier 3. Per Path 3 lock, NOT addressed as another tier-by-tier hotfix; substantive multi-session arc named "RLS Policy Audit Arc" upstream of Auth Arc.
