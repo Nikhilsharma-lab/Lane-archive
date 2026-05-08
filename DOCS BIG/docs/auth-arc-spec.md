@@ -1,10 +1,10 @@
 # Auth Arc — Specification
 
-**Status:** Active (Phase 1 diagnostic pending)
+**Status:** Active (Phase 1 diagnostic complete 2026-05-08; Groups A + C pending)
 **Composed:** 2026-05-07
 **Parent:** `DOCS BIG/docs/user-flows-spec.md` (this spec extends §5-§11)
-**Estimate:** ~9-13h across 2-3 sessions
-**Group order locked:** A → C → B
+**Estimate:** ~8-11h across 2-3 sessions (Group B exited critical path post-Phase-1 diagnostic, 2026-05-08)
+**Group order locked:** A → C (Group B exited critical path 2026-05-08)
 
 > This spec extends `user-flows-spec.md` (§5-§11). It covers gaps in
 > Lane's auth surface that user-flows-spec did not address: onboarding
@@ -135,6 +135,12 @@ This lock IS a canon-16 sub-class B verify-before-lock application:
 says runtime behavior may have drifted from that documentation;
 verification at diagnostic time is the correct discipline.
 
+**Phase 1 diagnostic outcome (2026-05-08):** §5.6 self-healing verified
+empirically. /signup with already-registered email returns graceful
+BLOCK ("An account with this email already exists. Sign in") + 303
+Server Action response; original account intact; no infinite loop.
+Lock holds: no Auth Arc code change required.
+
 ---
 
 ## 4. Group A — Onboarding bootstrap (Findings 1+2)
@@ -246,34 +252,39 @@ visibly rather than via infinite-loop).
 
 ### 4.4 One-shot remediation script (existing stuck accounts)
 
+> **Note:** original spec composition (2026-05-07) referenced
+> `profiles.onboarded_at`; the column actually lives on
+> `workspace_members` per `db/schema/workspace-members.ts:16`. Spec
+> amended 2026-05-08.
+
 New script: `scripts/auth-arc-remediate-stuck-accounts.ts`.
 
 Probe SQL:
 
 ```sql
-SELECT p.id, p.email, p.created_at, wm.workspace_id,
-       (SELECT MAX(created_at) FROM audit_log WHERE actor_user_id = p.id) AS last_audit
-FROM profiles p
-INNER JOIN workspace_members wm ON wm.user_id = p.id
-WHERE p.onboarded_at IS NULL
-ORDER BY p.created_at;
+-- Stuck-account inventory (Group A remediation script target)
+SELECT wm.user_id, wm.workspace_id, wm.onboarded_at
+FROM workspace_members wm
+WHERE wm.onboarded_at IS NULL
+  AND EXISTS (SELECT 1 FROM auth.users u WHERE u.id = wm.user_id);
 ```
 
-Output: list of stuck accounts with last-activity heuristics. Per-row
-manual decision (script gated behind `--dry-run` flag for safety):
+Output: list of stuck accounts. Per-row manual decision (script gated
+behind `--dry-run` flag for safety; spot-check `audit_log` for
+last-activity heuristics outside the probe):
 
-- **Recoverable**: real activity (last_audit non-null), real email
-  pattern. Action: `UPDATE profiles SET onboarded_at = NOW() WHERE id =
-  ?`.
+- **Recoverable**: real email pattern + recent `audit_log` activity.
+  Action: `UPDATE workspace_members SET onboarded_at = NOW() WHERE
+  user_id = ? AND workspace_id = ?`.
 - **Test detritus**: e2e fixture pattern (`@e2e.lane.test`,
-  `c2-vitest-`, `auth-arc-A-vitest-`, etc.) or zero activity. Action:
-  `await supabaseAdmin.auth.admin.deleteUser(id)` (cascades to profiles
-  via FK).
+  `c2-vitest-`, `auth-arc-A-vitest-`, etc.) or zero `audit_log`
+  activity. Action: `await supabaseAdmin.auth.admin.deleteUser(id)`
+  (cascades to profiles + workspace_members via FK).
 
 Audit log entry per remediation: `event_type =
 'auth_arc.stuck_account.remediated'`, `event_data = { decision,
-profile_id, action }`. Run once at Group A ship; archive script
-post-run as a parking-lot artifact.
+user_id, workspace_id, action }`. Run once at Group A ship; archive
+script post-run as a parking-lot artifact.
 
 ### 4.5 Test surface (unit + integration + e2e)
 
@@ -442,88 +453,71 @@ Cumulative ~230 LOC tests.
 
 ---
 
-## 6. Group B — Ownership emails (Findings 3+4)
+## 6. Group B — Ownership emails (Findings 3+4) — DOWNSCOPED
 
-**Estimate:** ~1-2h. ~40 LOC fix (post-diagnostic).
+**Status as of 2026-05-08 Phase 1 diagnostic:** Group B exits the Auth
+Arc code-fix critical path.
 
-### 6.1 Sender email investigation (F3)
+Phase 1 diagnostic verified action-layer email emission is correct in
+dev:
 
-Pending Resend dashboard paste at Phase 1 diagnostic. Hypothesis space:
+- F3 (sender): subject "You transferred ownership of <workspace>",
+  template `ownership_transfer_confirmation`, recipient = old owner.
+  Verified via `sent_emails` capture.
+- F4 (receiver): subject "You're now the owner of <workspace>",
+  template `ownership_transferred`, recipient = new owner.
 
-(a) Resend API rejection silently swallowed pre-E1 fix — no longer
-applicable post-E1's destructure fix at `lib/email/index.ts:110`.
-(b) Template shape error in `ownershipTransferConfirmationEmail` (sender
-side). Less likely given C3 + E1 test coverage.
-(c) `EMAIL_FROM` value rejection at the Resend send. Possible if value
-drifted from a verified domain.
-(d) Per-email rate limit hit. Very unlikely at current low volume.
+Original P1/TBD findings were "pending Resend dashboard paste" —
+production deliverability concerns, not code-layer concerns. With dev
+emission verified, no Auth Arc code change is required for F3 or F4.
 
-Diagnosis at Phase 1 narrows the cause to one of (b)-(d) (option (a) is
-already eliminated).
-
-### 6.2 Receiver email investigation (F4)
-
-Pending observation at Phase 1. Most likely related to F3 (same
-ownership-transfer code path emits both emails via two separate
-`sendEmail` calls). Could be independent if asymmetric — one sends
-successfully, one fails. The diagnostic separates these branches.
-
-### 6.3 Fix scope (per Phase 1 diagnostic)
-
-Scope locked at Phase 1 diagnostic outputs. Estimate ~40 LOC fix per
-planning. Composition session unblocked once cause is known: code edit
-+ audit_log emission verification + e2e regression test in
-`e2e/d2-ownership.spec.ts`.
-
-Cross-references `user-flows-spec.md` §9.7 (Notification to the new
-owner) — the upstream surface this Group fixes without duplicating
-spec coverage.
+**Outstanding (post-F3-deploy):** spot-check production Resend
+dashboard after F3 production deploy lands. If production Resend shows
+actual delivery failures, scope a separate fix (likely
+config/deliverability rather than code). Tracked under pre-customer
+hardening, not Auth Arc.
 
 ---
 
 ## 7. Phase 1 diagnostic plan
 
-### 7.1 Q-AUTH-6 verification — user-flows-spec.md §5.6 idempotent dup-signup recovery
+### 7.1 Q-AUTH-6 verification — user-flows-spec.md §5.6 idempotent dup-signup recovery — VERIFIED 2026-05-08
 
-Setup: existing user in Lane Dev. Run signup flow with the same email.
+**Outcome:** §5.6 self-healing path verified empirically. /signup
+submission with already-registered email returned graceful BLOCK + 303
+Server Action response within 3033ms; visible error verbatim "An
+account with this email already exists. Sign in"; post-submit URL
+stayed at `/signup` (no problematic redirect); original account sign-in
+succeeded post-test. **Lock holds: no Auth Arc code change.**
 
-Observe:
+Test plan + pass/fail criteria documented at original composition
+(2026-05-07); preserved in git history at commit `07ec9bf`.
 
-1. Supabase `auth.signUp` response shape: `data.user.identities` length
-   (ghost-user pattern indicator), `error` content.
-2. Lane action layer (`app/actions/auth.ts`) branch entered:
-   `partial_signup` recovery via `user_metadata` stash (C1) vs
-   `BLOCK_ERROR_COPY` (C2-style block) vs new path.
-3. UI state: redirect destination, banner content, form state
-   preservation.
+### 7.2 F3 sender email observation (Resend dashboard) — VERIFIED 2026-05-08
 
-Pass criteria: end-to-end recovery completes per §5.6 documentation.
-User reaches `/dashboard` with workspace intact; or `/signup` with
-recovery banner if intentional re-show; behavior matches §5.6 verbatim.
+**Outcome:** action-layer emission correct. Dev `sent_emails` capture
+confirmed: subject "You transferred ownership of <workspace>",
+`template_name = ownership_transfer_confirmation`, recipient = old
+owner. Body HTML rendered as expected (Lane branded dark-theme
+template). **Lock at action-layer: no Auth Arc code change.**
+Production Resend deliverability spot-check deferred to post-F3-deploy
+hardening (see §6 Outstanding).
 
-Fail criteria: any deviation from §5.6 documented behavior. Triggers
-Q-AUTH-9+ scope addition + new lock decisions before Group A
-composition.
+Test plan documented at original composition (2026-05-07); preserved
+in git history at commit `07ec9bf`.
 
-### 7.2 F3 sender email observation (Resend dashboard)
+### 7.3 F4 receiver email observation — VERIFIED 2026-05-08
 
-User-paste-gated. Run ownership transfer end-to-end on Lane Dev.
+**Outcome:** action-layer emission correct. Dev `sent_emails` capture
+confirmed: subject "You're now the owner of <workspace>",
+`template_name = ownership_transferred`, recipient = new owner. Both
+F3 and F4 fired from a single transfer event ~292ms apart. **Lock at
+action-layer: no Auth Arc code change.** Production Resend
+deliverability spot-check deferred to post-F3-deploy hardening (see §6
+Outstanding).
 
-Check Resend dashboard for:
-
-1. Whether the sender-side email (`ownership_transfer_confirmation`)
-   was attempted.
-2. Response status (delivered / soft-bounce / hard-bounce / API
-   rejection).
-3. Per-email rate-limit hit indicator.
-
-Output: cause classification per §6.1 hypothesis space.
-
-### 7.3 F4 receiver email observation
-
-Same as 7.2 for the receiver-side email (`ownership_transferred`).
-Note whether F3 and F4 share a cause (composite fix, single root cause)
-or differ (split fixes, two roots).
+Test plan documented at original composition (2026-05-07); preserved
+in git history at commit `07ec9bf`.
 
 ### 7.4 Diagnostic outputs
 
@@ -546,8 +540,8 @@ gated behind a STOP for human review before Group A composition begins.
 |---|---|---|---|---|---|
 | A | 1 file (~30 assertions) | ~5 tests | ~3 tests | ~3 tests | ~80 |
 | C | — | ~8 tests | ~3 tests | ~3 tests | ~230 |
-| B | — | ~2 tests | — | ~1 test | ~40 (post-diagnostic) |
-| **Total** | **1 file** | **~15 tests** | **~6 tests** | **~7 tests** | **~310 LOC** |
+| B | DOWNSCOPED (exits Auth Arc scope post-Phase-1 diagnostic 2026-05-08) | — | — | — | 0 |
+| **Total** | **1 file** | **~13 tests** | **~6 tests** | **~6 tests** | **~310 LOC** |
 
 All test additions follow Lane conventions:
 
@@ -597,7 +591,8 @@ If a Group A/B/C composition surfaces work in any of these areas, halt
 - `user-flows-spec.md` §6-§8 (invite creation + acceptance) — no Auth
   Arc impact
 - `user-flows-spec.md` §9.7 (ownership transfer — notification to new
-  owner) — Auth Arc Group B email surface target
+  owner) — verified at Phase 1 diagnostic 2026-05-08; Group B
+  downscoped, no Auth Arc fix required
 - `user-flows-spec.md` §10-§11 (leave + remove) — out of Auth Arc scope
   per Q-AUTH-8
 - `user-flows-spec.md` §12.1 (dup signup edge case) — Q-AUTH-6 context
