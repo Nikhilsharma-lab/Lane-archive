@@ -6,6 +6,13 @@ export default defineConfig({
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
   workers: process.env.CI ? 1 : undefined,
+  // 60s per-test timeout (Playwright default is 30s). Auth Arc Group A
+  // composition (2026-05-08) surfaced that several D-arc tests run at
+  // the 30s edge under Turbopack cold-start + parallel-worker pressure
+  // (d1 happy-remove, d2 transfer success). 60s gives breathing room
+  // without masking real perf regressions; individual slow test paths
+  // can still self-flag via `test.setTimeout()`.
+  timeout: 60000,
   globalSetup: './e2e/global-setup.ts',
   globalTeardown: './e2e/global-teardown.ts',
   // 'list' first so per-test pass/fail streams to terminal during the run;

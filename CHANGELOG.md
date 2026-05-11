@@ -7,6 +7,73 @@ All notable changes are documented here. Update this file with every PR before m
 
 ---
 
+## 2026-05-08 — Auth Arc Group A SHIPPED + spec authorship + canon discipline session
+
+**Multi-commit session across Auth Arc planning + composition + Group A substantive ship.** 5 commits: `3d76e6c` canon counter resync (10→17) + Rule 18 codification; `07ec9bf` Auth Arc spec composition (`DOCS BIG/docs/auth-arc-spec.md` NEW, 612 lines); `c155155` .env.local append-corruption incident bullet; `c94fb19` Auth Arc spec amendments encoding Phase 1 diagnostic lock outcomes (Q-AUTH-6 + F3 + F4 verified) + §4.4 onboarded_at table-location drift fix + Group B downscope; this Group A commit.
+
+### Auth Arc Group A — Onboarding bootstrap (F1+F2 closed)
+
+Substantive arc. F1 (seed crash) + F2 (redirect chain) empirically closed via Q-AUTH-4 (c) seed-rewrite + Q-AUTH-5 (c) hybrid `ensureBootstrapped` extension.
+
+**Migration 0020** (`db/migrations/0020_cleanup_sample_profiles_function.sql`). Function-only migration (column `profiles.is_sample` was already added by migration 0010 — canon-16 sub-class A catch at Step 2 recon; spec §4.1 amendment folded into this commit). Adds `cleanup_sample_profiles()` RPC: SECURITY DEFINER, `SET search_path = public, auth`, REVOKE EXECUTE FROM public + GRANT to service_role. **5-step FK-safe delete** (canon-16 sub-class B catch at Step 2 — schema-level FK probe revealed 35 FKs to `public.profiles`; reading actual `app/actions/seed-sample-team.ts` + existing `app/actions/clear-sample-team.ts` narrowed the real cleanup surface to: requests → project_members → projects → profiles → auth.users). Returns `{deleted_requests, deleted_project_members, deleted_projects, deleted_profiles, deleted_users}` jsonb. Idempotent (re-call returns all-zeros). Manual scaffold via tsx apply script (6th drizzle-kit silent-skip — codification trigger reached). **Q-AUTH-4 (c) implementation** — sample data backed by real `auth.users` rows preserves `profiles.id → auth.users(id)` FK invariant from migration 0011.
+
+**Seed rewrite** (`app/actions/seed-sample-team.ts` — path correction vs prompt's `scripts/seed-sample-team.ts`). Synthetic `randomUUID()` profile inserts replaced with `createAdminClient().auth.admin.createUser({email, password, email_confirm: true, user_metadata: {is_sample: true, full_name}})`. Idempotency layers: (i) team-level — pre-check sample team for `orgId`; early return `{teamId, alreadySeeded: true}` if exists; (ii) user-level — paginated `admin.listUsers` filter before createUser; (iii) profile-level — `.onConflictDoNothing({ target: profiles.id })` for partial-seed recovery. Service-role client server-only via `lib/supabase/admin.ts`'s `createAdminClient()` (export name correction vs prompt's `createSupabaseAdmin`). `supabase/test-seed.sql` had NO sample section to trim — prompt directive was moot (canon-16 sub-class B). Stale inline comment at line 118 ("synthesized UUIDs, no auth.users backing") removed; replaced with Q-AUTH-4 implementation comment.
+
+**`ensureBootstrapped` extension** (`app/actions/auth.ts` — path correction vs prompt's `lib/auth-context.ts`; both exist but the function lives in `app/actions/auth.ts:182`). `BootstrapStatus` type extended from 3-variant to 4-variant discriminated union: added `{ status: "needs_completion"; workspace_id: string }`. Fast-path branch fires when `workspace_members` row exists but `workspace_members.onboarded_at IS NULL` (column lives on `workspace_members` per `db/schema/workspace-members.ts:16` — canon-16 sub-class A catch at Step 6; original 2026-05-07 spec composition referenced `profiles.onboarded_at`; corrected at c94fb19). Single caller updated: `app/(dashboard)/layout.tsx` redirects to `/onboarding?recovery=needs_completion` (mirrors C1's `recovery=needs_setup` pattern; server-component-only, no new client component). **Q-AUTH-5 (c) hybrid implementation** — defensive against `workspace_members`-exists + `onboarded_at`-NULL orphan case beyond seed-fix-only path.
+
+**Remediation** (`scripts/_a-remediation.ts`, throwaway, deleted post-DRY-RUN per Sub-Step F; NOT staged). DRY-RUN only — `--execute` **DEFERRED**. DRY-RUN surfaced **5 stuck accounts** on Lane Dev: 4 test-seed FK-stub fixtures (`user_id` ending in 00000002-00000005; preserved as pgtap infrastructure) + 1 real-user gmail account (created 2026-05-05 during manual QA; handled cleanly by live `needs_completion` redirect per Step 6, preserving full onboarding flow including persona + sample team). Per §4.4 amended status note: live-redirect sufficient for observed Lane Dev population; `--execute` reserved as defense-in-depth template if future incidents surface at scale. Path D locked at Step 8 (= Path C effectively, with explicit fixture-skip in script logic). Pattern (paginated stuck-account inventory + classify + dual-mode `--dry-run`/`--execute`) preserved in git history of this commit as reusable template.
+
+**Tests**:
+- **pgtap** (`test/sql/test_migration_0020_cleanup_sample_profiles_function.sql` — path correction vs prompt's `db/tests/test_migration_0020.sql`): 23 assertions across column shape (profiles.is_sample), function existence + SECURITY DEFINER, **pentet fixture** (1 sample auth.users + profile + project + project_member + request; 1 non-sample equivalent), 5-step cleanup tally (all counts = 1 each), non-sample row integrity (5 layers stay), sample-gone sentinels, idempotency (2nd call returns all-zeros). **Pre-fixture cleanup** pattern (`PERFORM public.cleanup_sample_profiles()` at top of fixture setup) added to handle residual sample data in Lane Dev — pattern worth tracking for tests exercising globally-scoped DB functions. 23/23 assertions pass; all 10 pgtap suites green (cumulative 106 assertions).
+- **integration extension** (`test/integration/auth.test.ts` — Path B per Step 7 STOP; existing project convention at `auth-signup.test.ts:4-7` docstring: don't mock-test ensureBootstrapped — mocking tautologizes; integration is canonical): added Test 4 for `needs_completion` branch (real DB pre-condition guard via `expect(pre.onboardedAt).toBeNull()`); Test 1 setup also updated to `UPDATE workspace_members SET onboarded_at = NOW()` after bootstrap (Step 6's contract change made the prior "ok" expectation wrong for the bootstrap-only state). 4/4 integration tests pass (20.81s).
+- **e2e** (`e2e/auth-bootstrap.spec.ts`, NEW): Test 1 happy path — signup → workspace_members row + onboarded_at NULL → manual UPDATE simulating `markOnboardingComplete` → /dashboard reachable. Test 2 needs_completion regression — `createTestWorkspace(userId, { skipOnboarded: true })` → sign in → assert `/onboarding?recovery=needs_completion` redirect. 2/2 pass.
+
+**Step 10 helper + spec adjustments** (Path C — single-point fix at the helper):
+- `e2e/helpers/test-fixtures.ts`: `createTestWorkspace` adds `skipOnboarded?: boolean` opt-out. Default `false` → `onboardedAt: new Date()` (post-Group-A onboarded contract); `true` → `null` (regression-test escape hatch). JSDoc captures pre/post-Group-A contract. Empirically verified via probe script: default `2026-05-08T15:12:49.454Z`; opt-out `null`.
+- `e2e/d5-signup.spec.ts` State A: header comment + line 62 URL pattern updated from `/\/dashboard/` to `/\/onboarding/` per Group A's `/dashboard → /onboarding` intercept flow.
+- `e2e/auth-bootstrap.spec.ts` Test 1: `waitForURL` timeout 15s → 30s after first run hit 15.1s exactly under cold-start.
+- `playwright.config.ts`: global timeout 30s → 60s. **Scope expansion** vs strict Group A scope. Justification: Group A's layout hot-path adds a column-fetch (`onboardedAt` in fast path); combined with Turbopack cold-start + parallel-worker pressure, pre-existing tests (d1 happy-remove, d2 transfer-success) landed at the 30s edge. 60s cap removes timing pressure without masking real perf regressions.
+
+**E2e suite**: 29/29 pass (1.4m total). D-arc d1/d2/d3/d4 all green. Smoke + phase-1-diagnostic green.
+
+**Spec amendments folded into Group A commit** (4 canon-16 sub-class B catches across Group A composition; the recursive failure mode of leaving spec inconsistencies inside the commit that fixes other spec drifts was deliberately countered per Path C / D logic at each surfacing):
+1. §4.1 — column-already-at-0010; migration becomes function-only (Step 2 recon)
+2. §4.4 — `onboarded_at` table-location drift (workspace_members not profiles; Step 6 recon)
+3. §4.5 — test file pointer drift (`test/auth-context.test.ts` → `test/integration/auth.test.ts`); seed integration test reference dropped; LOC count claim removed (Step 7 + Step 8)
+4. §4 Group A status header: SHIPPED 2026-05-08 + commit reference
+
+**`scripts/_a-remediation.ts`**: throwaway, deleted at Sub-Step F. Pattern preserved in git history.
+
+### Earlier 2026-05-08 commits (preamble; full narrative in commits)
+
+- **`3d76e6c`** — canon counter resync. Found `10 instances total (4+2+4)` stale across 7 occurrences (CLAUDE.md×3 + WORKING-RULES + CHANGELOG + ROADMAP×2); verified actual count at 17 (4 type-drift + 2 preventive + 11 sub-class B per planning prompt counter). Codified **Rule 18 — Pre-composition recon on architecture-sensitive surfaces** (`git fetch origin main && git log HEAD..origin/main` discipline; 3rd documented mid-session collaborator-PR collision reached codification trigger). Discipline canon 17 → 18.
+- **`07ec9bf`** — Auth Arc spec composition. `DOCS BIG/docs/auth-arc-spec.md` (NEW 612 lines, 33 headings). 8 architectural locks (Q-AUTH-1 through Q-AUTH-8). Group order A → C → B locked at composition time (revised at c94fb19 + Group A).
+- **`c155155`** — `.env.local` append-without-newline incident bullet. Verify-grep surfaced creds → dashboard rotation + atomic finalize script. Two codification candidates: (a) append discipline (`printf "\n%s\n" "VAR=value" >> file`); (b) Supabase rotation pattern (pooler-routed managed Postgres requires dashboard reset; SQL ALTER ROLE alone insufficient — Supavisor caches pooler credentials separately).
+- **`c94fb19`** — Auth Arc spec amendments. Encoded Phase 1 diagnostic lock outcomes: Q-AUTH-6 LOCKED (§5.6 self-healing verified empirically — graceful "already registered" + 303 Server Action + original account intact); F3 LOCKED at action-layer (sender email correct); F4 LOCKED at action-layer (receiver email correct). Group B downscoped — production Resend deliverability moves to post-F3-deploy hardening, not Auth Arc. Revised estimate: A (3-4h) + C (5-7h) = 8-11h (was 9-13h). §4.4 `onboarded_at` table-location drift fix folded in.
+
+### Discipline narrative
+
+**Canon-16 sub-class B — 4 catches across Group A composition** (each surfaced + addressed in-commit rather than absorbed silently):
+1. §4.4 `onboarded_at` table-location (Step 6 recon; column on `workspace_members` not `profiles`)
+2. §4.1 column-already-at-0010 (Step 2 recon)
+3. §4.5 wrong test file pointer (Step 7 entry; reframed to integration not unit)
+4. 3-step vs 5-step delete (Step 2 entry; reading actual seed source surfaced 2 missed FK layers)
+
+Plus 1 more during this Step 11 doc sync:
+5. Prompt path drift (CHANGELOG.md at repo root not `DOCS BIG/docs/`; migration filename; integration not unit; etc.)
+
+**Spec composition recon — codification candidate graduates to mandatory at next discipline canon review**: pattern emerged that spec composition recon must include schema state grep + live DB check + seed source + existing test conventions + e2e helper contract impact on behavior changes, not just current spec text. 5 confirmed instances in a single arc (Auth Arc Group A); pattern stable.
+
+**Step 10 e2e regression risk surfaced + fixed via Path C helper update**: Group A's Step 6 contract change (ensureBootstrapped now returns `needs_completion` on bootstrap-only state) would have broken 6+ D-arc specs that signed in + navigated to `(dashboard)` routes. Path C — single-point fix at `createTestWorkspace`'s default `onboardedAt = NOW()` (with `skipOnboarded: true` opt-out for regression tests) — kept blast radius minimal. Verified empirically via probe script.
+
+**Working Rule 1 application**: PART 0 recon at Group A's Step 2 entry surfaced that `is_sample` column already shipped at migration 0010; migration 0020 collapsed from "ADD COLUMN + CREATE FUNCTION" to "CREATE FUNCTION only". Saved ~30 min + prevented an idempotent-but-redundant ALTER TABLE in migration 0020.
+
+**Discipline canon stays at 18** — Rule 18 codified at 3d76e6c session-start; no new codifications in Group A (spec-composition-recon candidate tracked for next canon review; not codified in-place since the prompt + chat-layer authority asked to defer to a review pass).
+
+Active parking-lot count: 164 → 174 (+10 / -0; per ROADMAP authoritative count). 52nd run of pre-push CI status check discipline (Sub-Step A pre-commit verification; no push yet per HARD GUARD).
+
+---
+
 ## 2026-05-07 — F2 EXTENDED Tier 3 + Tier 4 RESOLVED: workspace_members RLS + is_workspace_admin helper (Q-DIAG-3 lock relaxed via premise inversion; F-arc CI baseline RESTORED)
 
 **F-arc CI baseline restored locally.** Tier 3 + Tier 4 closed via diagnostic + 2 migrations. All 4 originally-failing e2e tests now pass cleanly. Auth Arc Q-AUTH-4/5/6 lock decisions unblocked next.

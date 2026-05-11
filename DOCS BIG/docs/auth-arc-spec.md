@@ -1,10 +1,10 @@
 # Auth Arc — Specification
 
-**Status:** Active (Phase 1 diagnostic complete 2026-05-08; Groups A + C pending)
+**Status:** Active (Group A shipped 2026-05-08; Group C pending)
 **Composed:** 2026-05-07
 **Parent:** `DOCS BIG/docs/user-flows-spec.md` (this spec extends §5-§11)
-**Estimate:** ~8-11h across 2-3 sessions (Group B exited critical path post-Phase-1 diagnostic, 2026-05-08)
-**Group order locked:** A → C (Group B exited critical path 2026-05-08)
+**Estimate:** ~8-11h across 2-3 sessions (Group A shipped 2026-05-08; Group B exited critical path post-Phase-1 diagnostic, 2026-05-08)
+**Group order locked:** C (Group A shipped 2026-05-08; Group B exited critical path 2026-05-08)
 
 > This spec extends `user-flows-spec.md` (§5-§11). It covers gaps in
 > Lane's auth surface that user-flows-spec did not address: onboarding
@@ -113,6 +113,14 @@ single-column gate; minimum schema impact, maximum runtime parity.
    `"needs_workspace_setup"`). Future regressions surface visibly via
    this status rather than silently infinite-looping.
 
+**Empirically narrowed at Group A composition (2026-05-08):** with §4.3
+`needs_completion` verified at Step 7 integration, (ii) one-shot
+remediation became defense-in-depth rather than required for the
+observed Lane Dev population; `--execute` deferred. The 1 real-user
+case in Lane Dev's stuck-account inventory will be handled cleanly via
+the live `needs_completion` redirect on next login, preserving full
+onboarding flow (persona + sample team) rather than skipping it.
+
 ### Q-AUTH-6 narrative (§5.6 dup-signup verification)
 
 **LOCKED**: verify at Phase 1 diagnostic (verifies `user-flows-spec.md`
@@ -144,6 +152,8 @@ Lock holds: no Auth Arc code change required.
 ---
 
 ## 4. Group A — Onboarding bootstrap (Findings 1+2)
+
+> **Status (2026-05-08):** SHIPPED. Migration 0020 `cleanup_sample_profiles` + admin.createUser seed rewrite + ensureBootstrapped `needs_completion` branch + integration test extension + e2e regression spec. F1 (seed crash) + F2 (redirect chain) closed empirically. See CHANGELOG 2026-05-08 entry for implementation details + canon-16 sub-class B catches × 5 across composition + spec amendments folded in-commit.
 
 **Estimate:** ~3-4h. ~150-200 LOC + ~80 LOC tests.
 
@@ -257,6 +267,16 @@ visibly rather than via infinite-loop).
 > `workspace_members` per `db/schema/workspace-members.ts:16`. Spec
 > amended 2026-05-08.
 
+> **Status (2026-05-08):** remediation script DRY-RUN at Group A
+> composition surfaced that `ensureBootstrapped`'s `needs_completion`
+> live-redirect (§4.3) is sufficient for the 1 real-user case in Lane
+> Dev; `--execute` deferred. Test-seed FK-stubs preserved as pgtap
+> infrastructure. Remediation pattern (paginated stuck-account +
+> classify + dual-mode `--dry-run`/`--execute`) shipped as throwaway
+> at `scripts/_a-remediation.ts` and deleted at Group A close;
+> referenced in CHANGELOG narrative as a reusable template if future
+> incidents surface at scale.
+
 New script: `scripts/auth-arc-remediate-stuck-accounts.ts`.
 
 Probe SQL:
@@ -291,19 +311,27 @@ script post-run as a parking-lot artifact.
 - **pgtap** (1 file, ~30 assertions): column shape, default,
   nullability, `clear_sample_team_rpc` behavior, FK preservation on
   `is_sample` rows.
-- **vitest unit** (extension to `test/auth-context.test.ts`, ~5
-  tests): `ensureBootstrapped` `needs_completion` branch coverage; all
-  4 status returns covered.
-- **integration** (`test/integration/seed-sample-team.test.ts`, ~3
-  tests): seed creates real `auth.users`; profile inserts pass FK;
-  cleanup RPC removes both. TEST_PREFIX `auth-arc-A-vitest-`.
+- **integration extension** (`test/integration/auth.test.ts`, +1 test
+  for `needs_completion`; Test 1 also updated to set onboarded_at):
+  `ensureBootstrapped` 4 branches covered against real DB. Per project
+  convention (auth-signup.test.ts docstring), this function is
+  integration-tested — mocking would tautologize. Spec amended
+  2026-05-08 (canon-16 sub-class B catch — original 2026-05-07
+  composition referenced `test/auth-context.test.ts` which doesn't
+  exist; integration is the canonical venue).
 - **e2e** (`e2e/auth-arc-onboarding.spec.ts`, ~3 tests): full signup →
   onboarding flow; recovery via `needs_completion` redirect; sample-team
   round-trip.
 
-Cumulative ~80 LOC tests. Integration tests use FK-leaf-first cleanup
-discipline (workspace_members → profiles → auth.users via admin API);
-mirrors C2/C3 patterns.
+Integration test extension covers the 4 `ensureBootstrapped` branches;
+pgtap covers migration 0020 + cleanup function. Tests use FK-leaf-first
+cleanup discipline (workspace_members → profiles → auth.users via admin
+API); mirrors C2/C3 patterns. Note: a dedicated `test/integration/seed-
+sample-team.test.ts` was originally specced (2026-05-07) but dropped
+2026-05-08 — the seed rewrite is exercised by the existing seed flow +
+e2e regression at §4.5 e2e bullet; a dedicated integration test would
+tautologize the same way ensureBootstrapped's mocked unit test would
+have.
 
 ---
 

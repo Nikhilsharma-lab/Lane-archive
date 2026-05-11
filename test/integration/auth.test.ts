@@ -1,12 +1,17 @@
 /**
  * Integration tests for ensureBootstrapped() in app/actions/auth.ts.
  *
- * Scope: 3 branch-coverage tests for ensureBootstrapped() ONLY. signup()
+ * Scope: 4 branch-coverage tests for ensureBootstrapped() ONLY. signup()
  * is covered by unit tests at test/auth-signup.test.ts since its 5 branches
  * are mock-friendly (Supabase auth API calls, redirect/revalidatePath).
  *
- * ensureBootstrapped() has 3 branches mapped to real DB state:
- *   - fast-path: workspace_members row exists → "ok"
+ * ensureBootstrapped() has 4 branches mapped to real DB state:
+ *   - fast-path bootstrapped: workspace_members row exists +
+ *     onboarded_at NOT NULL → "ok"
+ *   - fast-path needs-completion: workspace_members row exists +
+ *     onboarded_at IS NULL → "needs_completion" (Auth Arc Group A,
+ *     Q-AUTH-5 (c) hybrid; surfaces "stuck account" state visibly
+ *     rather than infinite-looping on /dashboard ↔ /onboarding)
  *   - slow-path with metadata: admin.getUserById returns user_metadata
  *     with pending_org_name + pending_full_name → re-runs bootstrap → "recovered"
  *   - slow-path without metadata: bare auth.users row → "needs_workspace_setup"
@@ -23,7 +28,7 @@
 import { describe, it, expect, beforeAll, afterEach } from "vitest";
 import { randomUUID } from "node:crypto";
 import { createClient as createAdminClient } from "@supabase/supabase-js";
-import { eq, like, inArray } from "drizzle-orm";
+import { eq, like, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { profiles, organizations, workspaceMembers } from "@/db/schema";
 import { ensureBootstrapped } from "@/app/actions/auth";
@@ -90,6 +95,16 @@ describe("ensureBootstrapped() — integration", () => {
       email,
     });
 
+    // Mark fully onboarded — bootstrap RPC inserts workspace_members
+    // row with onboarded_at NULL by default (no .defaultNow() on the
+    // column); the "ok" branch requires onboarded_at NOT NULL.
+    // markOnboardingComplete normally sets this at the end of the
+    // /onboarding flow; for this test we simulate that state directly.
+    await db
+      .update(workspaceMembers)
+      .set({ onboardedAt: sql`now()` })
+      .where(eq(workspaceMembers.userId, userId));
+
     // Act
     const result = await ensureBootstrapped(userId);
 
@@ -151,5 +166,59 @@ describe("ensureBootstrapped() — integration", () => {
 
     // Assert
     expect(result).toEqual({ status: "needs_workspace_setup" });
+  });
+
+  it("Test 4: returns needs_completion when membership exists but onboarded_at IS NULL", async () => {
+    // Auth Arc Group A, Q-AUTH-5 (c) hybrid. Defensive branch:
+    // workspace_members row exists but onboarded_at hasn't been set
+    // (bootstrap completed but markOnboardingComplete never ran).
+    // Pre-Group-A this state caused the F2 redirect loop (/dashboard
+    // → /onboarding → seed crash → no markOnboardingComplete →
+    // onboarded_at stays NULL → next /dashboard hit redirects again).
+    // Post-Group-A: ensureBootstrapped surfaces it as
+    // "needs_completion" so layout.tsx can redirect to /onboarding
+    // visibly + the state is observable.
+    const email = `${TEST_PREFIX}${randomUUID()}@example.com`;
+    const orgName = `${TEST_PREFIX}org-test4`;
+    const slug = `${TEST_PREFIX}org-test4-${randomUUID().slice(0, 4)}`;
+
+    // Setup: create auth user + bootstrap membership (leaves
+    // onboarded_at NULL — that's the default state we're testing).
+    const { data, error } = await admin.auth.admin.createUser({
+      email,
+      password: "test-password-1234",
+      email_confirm: true,
+    });
+    expect(error).toBeNull();
+    expect(data.user).toBeDefined();
+    const userId = data.user!.id;
+    createdUserIds.push(userId);
+
+    await bootstrapOrganizationMembership({
+      userId,
+      orgName,
+      slug,
+      fullName: "Test User",
+      email,
+    });
+
+    // Verify pre-condition: onboarded_at IS NULL after bootstrap
+    // (canon-16 sub-class A guard — if bootstrap RPC ever changes
+    // to set onboarded_at by default, this test will surface it
+    // and the new branch's design assumption needs revisit).
+    const [pre] = await db
+      .select({ onboardedAt: workspaceMembers.onboardedAt })
+      .from(workspaceMembers)
+      .where(eq(workspaceMembers.userId, userId));
+    expect(pre.onboardedAt).toBeNull();
+
+    // Act
+    const result = await ensureBootstrapped(userId);
+
+    // Assert: needs_completion + workspace_id present
+    expect(result.status).toBe("needs_completion");
+    if (result.status === "needs_completion") {
+      expect(typeof result.workspace_id).toBe("string");
+    }
   });
 });

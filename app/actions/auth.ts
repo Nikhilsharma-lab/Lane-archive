@@ -161,7 +161,8 @@ export async function signup(formData: FormData) {
 type BootstrapStatus =
   | { status: "ok" }
   | { status: "recovered"; workspace_id: string }
-  | { status: "needs_workspace_setup" };
+  | { status: "needs_workspace_setup" }
+  | { status: "needs_completion"; workspace_id: string };
 
 /**
  * §5.6 partial_signup recovery — for users who hit /dashboard with an
@@ -169,7 +170,13 @@ type BootstrapStatus =
  * without bootstrap, or signup() bootstrap failure path).
  *
  * Behavior:
- *   - Fast path: membership exists → {status: "ok"}
+ *   - Fast path: membership exists
+ *     - workspace_members.onboarded_at NOT NULL → {status: "ok"}
+ *     - workspace_members.onboarded_at IS NULL → {status: "needs_completion",
+ *       workspace_id: ...} (caller redirects to /onboarding so user can
+ *       finish onboarding flow). Q-AUTH-5 (c) hybrid + Auth Arc spec §4.3:
+ *       defensive branch surfacing "stuck account" state visibly rather
+ *       than infinite-looping on /dashboard ↔ /onboarding.
  *   - Slow path: read auth.users.user_metadata stash from signup()
  *     - metadata present → re-run idempotent bootstrap → {status: "recovered"}
  *     - metadata absent → {status: "needs_workspace_setup"} (caller redirects
@@ -180,14 +187,30 @@ type BootstrapStatus =
  * Bootstrap RPC is idempotent (B1 verified) — safe to retry.
  */
 export async function ensureBootstrapped(userId: string): Promise<BootstrapStatus> {
-  // FAST PATH: membership already exists
+  // FAST PATH: membership already exists. Check onboarded_at:
+  //   - row exists + onboarded_at NOT NULL → fully onboarded → "ok"
+  //   - row exists + onboarded_at IS NULL → mid-onboarding state →
+  //     "needs_completion" (caller redirects to /onboarding); per
+  //     Q-AUTH-5 (c) hybrid + Auth Arc spec §4.3.
+  // Note: workspace_members.onboarded_at is the column (Step 4 canon-16
+  // sub-class A finding; profiles.onboarded_at does not exist).
   const existingMembership = await db
-    .select({ workspaceId: workspaceMembers.workspaceId })
+    .select({
+      workspaceId: workspaceMembers.workspaceId,
+      onboardedAt: workspaceMembers.onboardedAt,
+    })
     .from(workspaceMembers)
     .where(eq(workspaceMembers.userId, userId))
     .limit(1);
 
   if (existingMembership.length > 0) {
+    const [row] = existingMembership;
+    if (!row.onboardedAt) {
+      return {
+        status: "needs_completion",
+        workspace_id: row.workspaceId,
+      };
+    }
     return { status: "ok" };
   }
 

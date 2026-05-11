@@ -131,6 +131,22 @@ export async function createTestWorkspace(
     email?: string;
     structuralRole?: "owner" | "admin" | "member" | "guest";
     functionalRole?: "pm" | "designer" | "developer" | "lead" | "admin";
+    /**
+     * Auth Arc Group A (2026-05-08) contract: default `false` means
+     * workspace_members.onboarded_at is set to NOW(), making the user
+     * a fully-onboarded fixture. Most e2e tests assume this state for
+     * access checks. Set `true` to leave onboarded_at NULL — only
+     * useful for tests that explicitly verify the needs_completion
+     * redirect (e.g., auth-bootstrap.spec.ts Test 2).
+     *
+     * Pre-Group-A this helper left onboarded_at NULL; Step 6's
+     * `ensureBootstrapped` change made every layout-rendered route
+     * intercept NULL → /onboarding redirect, breaking 6+ D-arc specs.
+     * Default-true onboarded matches caller intent ("create a usable
+     * workspace fixture") while preserving the explicit not-yet-
+     * onboarded path via the opt-out.
+     */
+    skipOnboarded?: boolean;
   } = {},
 ): Promise<TestWorkspace> {
   const orgName = opts.orgName ?? `Test Org ${randomSuffix()}`;
@@ -139,6 +155,7 @@ export async function createTestWorkspace(
   const email = opts.email ?? "";
   const structuralRole = opts.structuralRole ?? "owner";
   const functionalRole = opts.functionalRole ?? "lead";
+  const skipOnboarded = opts.skipOnboarded ?? false;
 
   const [org] = await db
     .insert(organizations)
@@ -157,6 +174,7 @@ export async function createTestWorkspace(
     workspaceId: org.id,
     userId,
     role: structuralRole,
+    ...(skipOnboarded ? {} : { onboardedAt: new Date() }),
   });
 
   return { orgId: org.id, ownerId: userId };

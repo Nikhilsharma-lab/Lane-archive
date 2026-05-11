@@ -34,6 +34,17 @@ export default async function DashboardLayout({
     if (bootstrapStatus.status === "needs_workspace_setup") {
       redirect("/signup?recovery=needs_setup");
     }
+    if (bootstrapStatus.status === "needs_completion") {
+      // Q-AUTH-5 (c) hybrid: workspace_members row exists but
+      // onboarded_at is NULL — user got partially onboarded but
+      // didn't finish. /onboarding handles mid-flow states; the
+      // ?recovery=needs_completion search param lets the page
+      // render a brief "resume your setup" banner if desired
+      // (no /onboarding code change required for the core flow —
+      // existing behavior already handles the not-yet-onboarded
+      // state by virtue of being the destination).
+      redirect("/onboarding?recovery=needs_completion");
+    }
   }
 
   const shell = await getDashboardShellData(user?.id ?? null);

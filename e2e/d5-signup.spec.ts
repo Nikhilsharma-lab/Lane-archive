@@ -2,8 +2,10 @@
  * D5 — /signup spec compliance + recovery Playwright spec.
  *
  * Three states per D5 Commit 1 + fix-forward scope (spec §5):
- *   A — new email signup: form submit → /dashboard redirect →
- *       auth.signup.succeeded audit event recorded
+ *   A — new email signup: form submit → /dashboard (action redirect
+ *       target) → /onboarding (Auth Arc Group A layout intercept on
+ *       needs_completion when workspace_members.onboarded_at is NULL
+ *       post-bootstrap) → auth.signup.succeeded audit event recorded
  *   B — email already registered (Q-D5-1 strict alignment): spec
  *       error "An account with this email already exists." + Sign in
  *       link visible, no redirect (NOT auto-sign-in)
@@ -58,8 +60,12 @@ test.describe("D5 — /signup spec compliance + recovery", () => {
       await page.fill('input[name="password"]', password);
       await page.click('button[type="submit"]');
 
-      // Action redirects to /dashboard on success after bootstrap
-      await page.waitForURL(/\/dashboard/, { timeout: 15000 });
+      // Action redirects to /dashboard; Auth Arc Group A's layout-level
+      // ensureBootstrapped re-routes to /onboarding when
+      // workspace_members.onboarded_at is NULL (post-bootstrap default
+      // pre-markOnboardingComplete). Final settled URL: /onboarding.
+      // Pre-Group-A this assertion was /\/dashboard/; updated 2026-05-08.
+      await page.waitForURL(/\/onboarding/, { timeout: 15000 });
 
       // Find the created user via Drizzle profile lookup (more reliable
       // than admin.listUsers which paginates and might miss the just-
