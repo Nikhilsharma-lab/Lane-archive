@@ -50,6 +50,9 @@ let _generalLimiter: Ratelimit | null = null;
 let _signupLimiter: Ratelimit | null = null;
 let _inviteCreateLimiter: Ratelimit | null = null;
 let _inviteAcceptLimiter: Ratelimit | null = null;
+// Auth Arc Group C (spec §5.4) — forgot-password recovery rate-limit per
+// Q-AUTH-3 lock (mirrors _signupLimiter shape: 5 req / 1 hour / per-IP).
+let _forgotPasswordLimiter: Ratelimit | null = null;
 let _initialized = false;
 
 function ensureLimiters(): void {
@@ -88,6 +91,14 @@ function ensureLimiters(): void {
     redis,
     limiter: Ratelimit.slidingWindow(10, "1 h"),
     prefix: "lane:invite-accept",
+  });
+  // Auth Arc Group C (§5.4) — forgot-password recovery bucket per Q-AUTH-3
+  // lock: 5 req / 1 hour / per-IP. Mirrors _signupLimiter shape; bucket
+  // separation gives audit clarity vs sharing the signup bucket.
+  _forgotPasswordLimiter = new Ratelimit({
+    redis,
+    limiter: Ratelimit.slidingWindow(5, "1 h"),
+    prefix: "lane:forgot-password",
   });
 }
 
@@ -254,6 +265,35 @@ export async function checkInviteAcceptRateLimitAction(): Promise<ActionRateLimi
       rateLimited: true,
       retryAfter,
       error: "Too many invite acceptance attempts. Please try again later.",
+    };
+  }
+  return null;
+}
+
+/**
+ * Rate-limit forgot-password requests by client IP (Auth Arc spec §5.4,
+ * Q-AUTH-3: 5 per hour per IP). Pre-auth event — logs to console.warn
+ * (matches signup pre-bootstrap precedent; audit_log.workspace_id NOT NULL
+ * blocks pre-workspace events).
+ *
+ * Returns ActionRateLimitResult — same shape as the E4 family (Q-E4-5).
+ * Pre-auth use is fine: the type is structural (rate-limit data shape),
+ * not coupled to any auth-context invariant.
+ */
+export async function checkForgotPasswordRateLimitAction(): Promise<ActionRateLimitResult> {
+  ensureLimiters();
+  if (!_forgotPasswordLimiter) return null; // dev/test no-op when Upstash disabled
+  const ip = await extractIp();
+  const result = await _forgotPasswordLimiter.limit(ip);
+  if (!result.success) {
+    const retryAfter = Math.ceil((result.reset - Date.now()) / 1000);
+    console.warn(
+      `[rate_limit] forgot_password exceeded for ip=${ip}, retryAfter=${retryAfter}s`,
+    );
+    return {
+      rateLimited: true,
+      retryAfter,
+      error: "Too many password reset requests. Please try again later.",
     };
   }
   return null;

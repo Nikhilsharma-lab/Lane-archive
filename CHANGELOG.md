@@ -7,6 +7,181 @@ All notable changes are documented here. Update this file with every PR before m
 
 ---
 
+## 2026-05-12 — Auth Arc Group C SHIPPED (F5 + F6 closed; full forgot-password flow + Path Q implicit-flow compat shim)
+
+**Single substantive commit closing Auth Arc Group C — forgot-password full build (Findings 5+6).** Lane gains end-to-end self-service password recovery: `/login` → "Forgot password?" → `/forgot-password` → reset email → action_link → Supabase `/verify` → `/auth/callback` (PKCE exchange) → `/reset-password` → submit → `/login?recovery=success` → sign in. Implicit-flow compat shim (Path Q) at `/login` handles Lane Dev's pre-existing Supabase project-level `flow_type=implicit` configuration that the SDK's `flowType: 'pkce'` cannot override.
+
+**With this ship, all Auth Arc code-fix scope is closed**: Group A (onboarding bootstrap) shipped 2026-05-08; Group B (ownership emails) exited critical path 2026-05-08 via Phase 1 diagnostic (action-layer emission verified correct; production deliverability moved to post-F3-deploy hardening, NOT Auth Arc); Group C (forgot-password full build) shipped today.
+
+### Backend infrastructure
+
+**`lib/rate-limit.ts`** (extended per Q-AUTH-3 lock; E4 `_signupLimiter` pattern reused):
+- New `_forgotPasswordLimiter` var declaration + bucket init in `ensureLimiters()`: sliding window 5 requests / 1 hour / per-IP; prefix `lane:forgot-password` (Lane convention; principled drift from Supabase `ratelimit:*` conventional naming).
+- New `checkForgotPasswordRateLimitAction()` Server Action checker returning existing `ActionRateLimitResult` type (`{ rateLimited, retryAfter, error } | null`). IP extraction via `next/headers` `headers().get("x-forwarded-for")` with `"unknown"` sentinel fallback (E4 pattern).
+
+**`lib/email/templates.ts`** (new template appended):
+- `forgotPasswordEmail({ recipientName, resetLink })` returning `{ subject: "Reset your Lane password", html }` using existing `layout()` + `button()` helpers. CTA: "Reset your password." Mirrors `inviteEmail` density.
+
+**`lib/email/index.ts`** (new wrapper):
+- `sendForgotPasswordEmail({ to, recipientName, resetLink })` routing through `sendEmail` chokepoint with `templateName: "forgot_password"` for `ENABLE_TEST_EMAIL_CAPTURE=1` integration test compatibility. Note: `resetLink` is the full action_link from `admin.generateLink` response (not composed from token; see Q-AUTH-9 lock below).
+
+**`app/actions/password-reset.ts`** (NEW, ~150 LOC). Two server actions implementing Q-AUTH-9 Path B (Lane sends recovery email via Resend; Supabase Auth's default recovery template stays unused) and Q-AUTH-10 server-side pre-validation:
+
+`requestPasswordReset(formData)`:
+1. Email field validation (`"Email required."` short-circuit).
+2. Q-AUTH-3 rate-limit check via `checkForgotPasswordRateLimitAction()`.
+3. `createAdminClient().auth.admin.generateLink({ type: 'recovery', email, options: { redirectTo: ${APP_URL}/auth/callback } })` — produces action_link token-bearing URL WITHOUT sending. `redirectTo` is plain `/auth/callback` (no `?next=` query param appended) to keep Supabase redirect-URL whitelist matching exact-path, avoiding wildcard requirement. Callback detects `?type=recovery` and routes to `/reset-password`.
+4. On error or missing action_link (user not found, etc.): log + skip send. **Email enumeration protection** — never leak account existence to client.
+5. On success: extract recipient name from `data.user.user_metadata.full_name` (fallback "there"). Compose branded email via `sendForgotPasswordEmail`. Try/catch wraps send; failures are logged but don't block the flow.
+6. **Always redirect** to `/forgot-password?sent=1` regardless of outcome (enumeration protection — `?sent=1` banner renders the same whether or not an email was sent).
+7. `console.log` audit (pre-auth context, no `withAuthContext` wrap available — matches signup pre-bootstrap precedent at `app/actions/auth.ts:200-208`; `audit_log.workspace_id NOT NULL` blocks pre-workspace audit_log INSERT).
+
+`completePasswordReset(formData)`:
+1. Both-field validation (`"Both password fields are required."`).
+2. Match validation (`"Passwords do not match."`).
+3. Lane-side min-8 length check (UX parity with signup; HTML5 `minLength` is client-side; this guards direct action invocation).
+4. `supabase.auth.updateUser({ password })` operating on the recovery session established at `/reset-password` page render.
+5. On error: rich-payload `console.error` log + user-facing `"Could not update password. The reset link may have expired — request a new one."`.
+6. On success: **`await supabase.auth.signOut()`** before redirect (added during Step 7 debug — without explicit sign-out, recovery session bleeds through; Lane's middleware then bounces the still-authenticated user away from `/login`, breaking the `recovery=success` banner UX; sign-out also enforces "user re-enters new password" security positive).
+7. `redirect("/login?recovery=success")`.
+
+**`app/auth/callback/route.ts`** (1 edit):
+- Read `type` searchParam; if `type === "recovery"`, route to `/reset-password` after PKCE exchange instead of default `/dashboard`. Keeps `?next=` query param absent on the upstream `generateLink` call (Q-AUTH-9 lock — exact-path whitelist matching).
+
+**SDK flowType hardening** (3 files):
+- `lib/supabase/admin.ts`: added `flowType: "pkce"` to auth options for forward-compat. No runtime effect today (Lane Dev's Supabase project has `flow_type=implicit` at backend level; SDK-level can't override admin API behavior) but correct landing for Path P (Management API project-level fix to migrate backend to PKCE; parked under pre-customer hardening).
+- `lib/supabase/server.ts` + `lib/supabase/client.ts`: added explicit `flowType: 'pkce'` (@supabase/ssr default; explicit for version-drift guard).
+
+### UI surfaces
+
+**`app/(auth)/forgot-password/page.tsx`** (NEW): server component reading `?sent=1` searchParam, passing to `ForgotPasswordForm` client. Renders ConfirmationCard ("Check your email" with `?sent=1`) OR the form.
+
+**`app/(auth)/forgot-password/ForgotPasswordForm.tsx`** (NEW): client form with email input + "Send reset email" button → `requestPasswordReset` action. Disabled state during submission. Error display via inline Alert.
+
+**`app/(auth)/reset-password/page.tsx`** (NEW): server component implementing **Q-AUTH-10 pre-validation**:
+```typescript
+const supabase = await createClient();
+const { data: { user }, error } = await supabase.auth.getUser();
+if (error || !user) return <InvalidResetTokenState />;
+return <ResetPasswordForm />;
+```
+Supabase's `/verify` endpoint (token-exchange via action_link) sets the Lane-domain session cookie when the user clicks the recovery link. If `/reset-password` is reached without that flow (direct URL paste, expired token, bookmark), `getUser()` returns no user → page renders InvalidResetTokenState with link back to `/forgot-password`.
+
+**`app/(auth)/reset-password/ResetPasswordForm.tsx`** (NEW): client form with `newPassword` + `confirmPassword` inputs (HTML5 `minLength=8`) → `completePasswordReset` action.
+
+**`app/(auth)/login/page.tsx`** (MODIFIED, F5 close):
+- Added `recovery` searchParam const.
+- Added `recovery === "success"` banner ("Password reset complete. You can sign in with your new password.") above login form.
+- Added **"Forgot password?"** link below password input (F5 close per spec §5.5).
+- Mounted `<HashCallbackHandler />` (Path Q shim — no-op under PKCE).
+
+### Path Q — Implicit-flow compat shim
+
+Lane Dev's pre-existing Supabase project has `flow_type=implicit` configured at the **backend project level** — not just the SDK level. Confirmed at Step 7 e2e debugging: `admin.generateLink({ type: 'recovery', redirectTo: '/auth/callback' })` returned URLs that fragment-redirected through Supabase's `/verify` endpoint to `/login#access_token=...&type=recovery` (implicit-flow hash fragment) rather than `/auth/callback?code=...` (PKCE query). The SDK's `flowType: 'pkce'` does NOT override the project-level setting; SDK `flowType` is only consulted when the project supports it.
+
+Path P (Supabase Management API project-level fix to migrate backend to PKCE) is the architecturally-correct resolution; parked under pre-customer hardening because it requires (a) operational tooling change in Supabase Management API, (b) coordinated rollout across Lane Dev + Lane App, and (c) is orthogonal to closing F5/F6 today. Path Q (defensive code-only shim) closes the runtime symptom NOW.
+
+**`app/(auth)/login/hash-callback-handler.ts`** (NEW, pure function for testability):
+```typescript
+export async function handleHashCallback(
+  hash: string,
+  setSession: SetSessionFn,
+  navigate: NavigateFn,
+): Promise<HashCallbackResult> {
+  if (!hash || !hash.startsWith("#")) return { handled: false, reason: "no_hash" };
+  const params = new URLSearchParams(hash.slice(1));
+  const accessToken = params.get("access_token");
+  const refreshToken = params.get("refresh_token");
+  const type = params.get("type");
+  if (!accessToken || !refreshToken) return { handled: false, reason: "no_tokens" };
+  if (type !== "recovery") return { handled: false, reason: "wrong_type" };
+  const { error } = await setSession({ access_token: accessToken, refresh_token: refreshToken });
+  if (error) {
+    console.error("[HashCallbackHandler] setSession failed:", { error: error.message, timestamp: new Date().toISOString() });
+    return { handled: false, reason: "set_session_error" };
+  }
+  navigate("/reset-password");
+  return { handled: true };
+}
+```
+
+**`app/(auth)/login/HashCallbackHandler.tsx`** (NEW, React component wrapper): `"use client"`, useEffect calls `handleHashCallback(window.location.hash, supabase.auth.setSession, router.replace)` on mount. SSR guard via `typeof window` check. Renders null.
+
+No-op conditions: no hash, no tokens, wrong type (signup/magiclink go through PKCE `/auth/callback`), set_session_error. Happy path: extracts tokens → setSession (establishes Lane-domain cookies) → navigates to `/reset-password` (clears hash via `router.replace`).
+
+### Tests
+
+- **unit** (`test/password-reset.test.ts`, NEW, 8 tests): vi.hoisted Shape A pattern. `requestPasswordReset` — happy / rate-limit-block / invalid-email / Supabase-rejection. `completePasswordReset` — happy / weak-password / mismatch / Supabase-rejection.
+- **unit** (`test/hash-callback-handler.test.ts`, NEW, 4 tests): pure-function tests (no jsdom, no React Testing Library needed). (a) recovery hash + tokens → setSession + navigate; (b) empty hash → no-op; (c) wrong type → no-op; (d) set_session_error → console.error + no navigate.
+- **integration** (`test/integration/password-reset.test.ts`, NEW, 3 tests): real Lane Dev Supabase. TEST_PREFIX `auth-arc-c-vitest-` (lowercase per Supabase email local-part normalization — Step 7 sub-class A catch). (1) `admin.generateLink` for existing user returns action_link with email_otp + verification_type='recovery'; (2) `admin.generateLink` for non-existent user contract verified (enumeration protection contract); (3) `admin.updateUserById` round-trip with subsequent sign-in verification.
+- **e2e** (`e2e/auth-arc-recovery.spec.ts`, NEW, 3 tests): (1) **Happy chain** `/login` → click "Forgot password?" → submit → email captured via `ENABLE_TEST_EMAIL_CAPTURE` → action_link extracted → navigated → HashCallbackHandler fires (Path Q) → `/reset-password` → submit new password → `/login?recovery=success` banner → sign in with new password → `/dashboard`. (2) Invalid-token error state at `/reset-password` without session. (3) Weak password rejection via `page.evaluate` HTML5 bypass to test server-side validation.
+
+**E2e suite final: 29/29 pass (~1.4m).** No regression on D-arc or Group A specs.
+
+### Discipline narrative
+
+**5 canon-16 sub-class A catches in PART 1 alone** — firm empirical case for spec-recon-must-include-runtime-behavior codification candidate (CLAUDE.md Part 16 narrative reinforces; codification deferred to next discipline canon review per existing 4-candidate pending queue):
+
+1. **PKCE/exchange architectural gap caught at Step 4** — initial action's `redirectTo` pointed directly at `/reset-password`. But PKCE flow requires `/auth/callback` exchange step first to establish Lane-domain cookies via @supabase/ssr. Fixed: `redirectTo` to `${APP_URL}/auth/callback` + updated `/auth/callback` to detect `type=recovery` query + route to `/reset-password`. Code-level catch before integration tests would have surfaced it.
+
+2. **Unit test matcher mismatch** — `expect.stringContaining("action_link")` was checking the literal string "action_link" in URL value, but `action_link` is the response *key name* not URL contents. Fixed with exact URL match.
+
+3. **TEST_PREFIX case-sensitivity** — Supabase normalizes email local-part to lowercase. Integration Test 1 originally used `auth-arc-C-vitest-...` which Supabase silently returned as `auth-arc-c-vitest-...`. Fixed: TEST_PREFIX changed to lowercase. 3/3 integration pass.
+
+4. **Lane Dev implicit-flow project-level setting** — `flowType: 'pkce'` SDK setting cannot override backend project-level `flow_type=implicit`. Surfaced at Step 7 e2e: URL settled at hash fragment instead of PKCE query. Diagnosis required deep recon (admin.generateLink vs Supabase /verify behavior vs SDK flowType scope). Path Q (defensive code-only shim) added to close the runtime symptom; Path P (Management API project-level fix) parked.
+
+5. **Recovery session bleed into /login** — after `completePasswordReset` redirects, recovery session stayed active; Lane's middleware bounced the still-authenticated user away from `/login` to `/signup?recovery=needs_setup`. Caught at Step 7 e2e Test 1 sign-in step. Fix: `await supabase.auth.signOut()` before final redirect in `completePasswordReset`. Security positive: forces re-entry of new password.
+
+**Working Rule 1 (Recon-finding-of-already-shipped-infrastructure) — 15th post-codification application**: Group C PART 0 recon inventoried existing email-template + rate-limit + server-action + integration-test infrastructure from C-arc (4 templates, 2 wrappers, vi.hoisted Shape A pattern, sendEmail chokepoint, TEST_PREFIX convention). Group C's actual scope reduced to: 2 net-new server actions + 1 new template + 1 new wrapper + 1 new rate-limit bucket + 4 new UI files + 2 new Path Q files + 3 test files + 4 SDK/callback edits. ~5-7h estimate held; actual ~6h including Path Q shim composition.
+
+**Rule 18 (Pre-composition recon via git fetch + git log HEAD..origin/main) — 2nd post-codification application** at Group C PART 0. `git log HEAD..origin/main` returned empty (no collaborator commits since Group A ship); composition proceeded without rebase. Rule fired correctly even when the prevention is "no action needed" — that's the rule's value at quiet moments.
+
+**Canon-16 sub-class B 18th-instance candidate (5 sub-class A catches in single arc)** — pattern: spec composition draft references behavior X (e.g., "use `resetPasswordForEmail`"; "redirectTo to `/reset-password`"; "expect action_link string in URL"; "PKCE flowType setting works"); production reality is Y (admin.generateLink + Path B; needs /auth/callback exchange first; action_link is response key not URL substring; project-level setting overrides SDK). Each catch was at code-level recon BEFORE the change was shipped (not at runtime, not after CI red). Pattern stable across 5 surfaces in one arc; firm empirical case for "spec-recon-must-include-runtime-behavior" mandatory codification at next discipline canon review.
+
+**Discipline canon stays at 18** — no new codifications in Group C; canon-16 sub-class A empirical case strengthened in-place with 5 PART 1 instances + Rule 1 + Rule 18 empirical cases strengthened in-place with Group C application narratives.
+
+### CVE Wave 1 + Wave 2 (this session)
+
+Two pre-Group-C CVE patches landed earlier in the session:
+
+- **`45202c9`** — CVE Wave 1: 12 transitive dev-only CVEs (fast-uri HIGH + hono/ip-address/express-rate-limit chain). `npm audit fix` clean. No code changes required.
+- **`8c312ad`** — CVE Wave 2: 12 Next.js framework CVEs. Patch bump 15.5.15 → 15.5.18 (no breaking changes per Next.js release notes). `npm audit fix` clean. Manual smoke + e2e verification post-bump.
+
+### Files in Group C ship commit
+
+**Modified (8):**
+- `app/(auth)/login/page.tsx` (F5 close: forgot-password link + recovery banner + HashCallbackHandler mount)
+- `app/auth/callback/route.ts` (recovery routing)
+- `lib/email/index.ts` (sendForgotPasswordEmail wrapper)
+- `lib/email/templates.ts` (forgotPasswordEmail template)
+- `lib/rate-limit.ts` (Q-AUTH-3 bucket + checker)
+- `lib/supabase/admin.ts` (flowType: pkce hardening)
+- `lib/supabase/client.ts` (flowType: pkce explicit)
+- `lib/supabase/server.ts` (flowType: pkce explicit)
+
+**NEW (9):**
+- `app/(auth)/forgot-password/page.tsx`
+- `app/(auth)/forgot-password/ForgotPasswordForm.tsx`
+- `app/(auth)/reset-password/page.tsx`
+- `app/(auth)/reset-password/ResetPasswordForm.tsx`
+- `app/(auth)/login/HashCallbackHandler.tsx` (Path Q React wrapper)
+- `app/(auth)/login/hash-callback-handler.ts` (Path Q pure function)
+- `app/actions/password-reset.ts`
+- `e2e/auth-arc-recovery.spec.ts`
+- `test/hash-callback-handler.test.ts`
+- `test/integration/password-reset.test.ts`
+- `test/password-reset.test.ts`
+
+### Pre-push CI status check
+
+- 54 runs codified at session-start (per Group A close); 55th run at this session-close push (push-on-green; e2e + unit + integration all verified locally).
+
+### Next session pointer
+
+**Manual QA Checks 4-14 resumption (~40-45 min)** unblocked by Group A + Group C close — real-email-render + visual polish per Q-F1-3 hybrid lock; previously blocked by F1+F2 chained on Q-AUTH-4/5 (Group A) + F5+F6 (Group C). Then F2 docs amendment → F3 production deploy + F4 smoke + F5 ROADMAP close + Week 8 GTM. **RLS Architectural Cleanup Arc** remains DEFERRED with refined post-Tier-4 scope.
+
+---
+
 ## 2026-05-08 — Auth Arc Group A SHIPPED + spec authorship + canon discipline session
 
 **Multi-commit session across Auth Arc planning + composition + Group A substantive ship.** 5 commits: `3d76e6c` canon counter resync (10→17) + Rule 18 codification; `07ec9bf` Auth Arc spec composition (`DOCS BIG/docs/auth-arc-spec.md` NEW, 612 lines); `c155155` .env.local append-corruption incident bullet; `c94fb19` Auth Arc spec amendments encoding Phase 1 diagnostic lock outcomes (Q-AUTH-6 + F3 + F4 verified) + §4.4 onboarded_at table-location drift fix + Group B downscope; this Group A commit.

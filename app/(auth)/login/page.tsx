@@ -4,6 +4,7 @@ import { useState, Suspense } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { login } from "@/app/actions/auth";
+import { HashCallbackHandler } from "./HashCallbackHandler";
 import {
   Card,
   CardHeader,
@@ -22,6 +23,9 @@ function LoginForm() {
   const [loading, setLoading] = useState(false);
   const searchParams = useSearchParams();
   const message = searchParams.get("message");
+  // Auth Arc Group C §5.5 — F5 banner: confirmation when user lands here
+  // after completePasswordReset's redirect("/login?recovery=success").
+  const recovery = searchParams.get("recovery");
 
   async function handleSubmit(formData: FormData) {
     setLoading(true);
@@ -35,6 +39,11 @@ function LoginForm() {
 
   return (
     <div className="min-h-screen bg-background flex items-center justify-center p-4">
+      {/* Auth Arc Group C Path Q — implicit-flow recovery shim. Reads
+         window.location.hash for #access_token=...&type=recovery, calls
+         setSession to establish Lane-domain cookies, then redirects to
+         /reset-password. No-op under PKCE flow (no hash present). */}
+      <HashCallbackHandler />
       <Card className="w-full max-w-sm">
         <CardHeader>
           <CardTitle className="text-xl">Lane</CardTitle>
@@ -42,6 +51,13 @@ function LoginForm() {
         </CardHeader>
 
         <CardContent>
+          {recovery === "success" && (
+            <Alert className="mb-4">
+              <AlertDescription>
+                Password reset complete. You can sign in with your new password.
+              </AlertDescription>
+            </Alert>
+          )}
           {message && (
             <Alert className="mb-4">
               <AlertDescription>{message}</AlertDescription>
@@ -71,6 +87,14 @@ function LoginForm() {
                 autoComplete="current-password"
                 placeholder="••••••••"
               />
+              <div className="text-right pt-1">
+                <Link
+                  href="/forgot-password"
+                  className="text-xs text-muted-foreground hover:text-foreground transition-colors"
+                >
+                  Forgot password?
+                </Link>
+              </div>
             </div>
 
             {error && (

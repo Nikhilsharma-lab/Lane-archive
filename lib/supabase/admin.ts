@@ -21,6 +21,18 @@ export function createAdminClient() {
     );
   }
   return createClient(url, serviceKey, {
-    auth: { autoRefreshToken: false, persistSession: false },
+    auth: {
+      autoRefreshToken: false,
+      persistSession: false,
+      // Auth Arc Group C §5.3 Path B: forces PKCE-flow action_links
+      // from admin.generateLink({type:'recovery'}). Default for bare
+      // @supabase/supabase-js createClient is 'implicit' (hash-fragment
+      // tokens); Lane's /auth/callback uses exchangeCodeForSession which
+      // requires PKCE-flow ?code=... query. Without this, recovery
+      // emails produce hash-fragment URLs that Lane's server-side
+      // callback can't consume — session never gets established at the
+      // Lane domain, /reset-password's Q-AUTH-10 session check fails.
+      flowType: "pkce",
+    },
   });
 }

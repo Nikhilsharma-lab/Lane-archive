@@ -3,6 +3,7 @@ import postgres from "postgres";
 import {
   autoPromotedToOwnerEmail,
   figmaDriftEmail,
+  forgotPasswordEmail,
   signupNotificationEmail,
   weeklyDigestEmail,
 } from "./templates";
@@ -263,5 +264,37 @@ export async function sendAutoPromotedToOwnerEmail(params: {
     subject,
     html,
     templateName: "auto_promoted_to_owner",
+  });
+}
+
+/**
+ * Send a forgot-password recovery email (Auth Arc Group C §5.3 Path B).
+ *
+ * Per Q-AUTH-9 lock: Lane sends recovery email via Resend, NOT through
+ * Supabase Auth's default send path. `resetLink` is the action_link
+ * returned by supabase.auth.admin.generateLink({type:'recovery'}) —
+ * Supabase produces the token-bearing URL without sending; this wrapper
+ * composes the branded email + pushes through sendEmail chokepoint
+ * (same pattern as sendSignupNotificationEmail, sendAutoPromotedToOwnerEmail).
+ *
+ * Caller (app/actions/password-reset.ts requestPasswordReset) wraps this
+ * in try/catch + redirects regardless of send outcome — email-enumeration
+ * protection means the user-facing /forgot-password?sent=1 banner fires
+ * the same whether send succeeded or not.
+ */
+export async function sendForgotPasswordEmail(params: {
+  to: string;
+  recipientName: string;
+  resetLink: string;
+}): Promise<void> {
+  const { subject, html } = forgotPasswordEmail({
+    recipientName: params.recipientName,
+    resetLink: params.resetLink,
+  });
+  await sendEmail({
+    to: params.to,
+    subject,
+    html,
+    templateName: "forgot_password",
   });
 }

@@ -466,3 +466,37 @@ export function signupNotificationEmail({
     `),
   };
 }
+
+// ── forgotPasswordEmail (Auth Arc Group C §5.3 Path B) ─────────────────
+//
+// Lane sends recovery email via Resend (NOT Supabase Auth's default send
+// path) per Q-AUTH-9 lock. The `resetLink` arg is the action_link
+// returned by supabase.auth.admin.generateLink({type:'recovery'}) —
+// Supabase produces the token without sending; Lane composes the branded
+// email + pushes via sendEmail chokepoint.
+
+export function forgotPasswordEmail({
+  recipientName,
+  resetLink,
+}: {
+  recipientName: string;
+  resetLink: string;
+}): { subject: string; html: string } {
+  return {
+    subject: "Reset your Lane password",
+    html: layout(`
+      <p style="margin:0 0 20px 0;font-size:20px;font-weight:600;color:#ffffff;">Reset your password</p>
+      <p style="margin:0 0 24px 0;font-size:14px;color:#a1a1aa;line-height:1.6;">
+        Hi ${recipientName}, you requested a password reset for your Lane
+        account. Click the button below to choose a new password.
+      </p>
+      <div style="background:#1c1c1f;border:1px solid #27272a;border-radius:8px;padding:12px 16px;margin-bottom:20px;">
+        <p style="margin:0;font-size:12px;color:#71717a;line-height:1.6;">
+          This link expires in 1 hour. If you didn't request this, you can
+          safely ignore this email — your password won't change.
+        </p>
+      </div>
+      ${button("Reset password", resetLink)}
+    `),
+  };
+}

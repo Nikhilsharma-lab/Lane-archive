@@ -1,10 +1,10 @@
 # Auth Arc — Specification
 
-**Status:** Active (Group A shipped 2026-05-08; Group C pending)
+**Status:** SHIPPED (Group A shipped 2026-05-08; Group B exited critical path 2026-05-08 post-Phase-1-diagnostic; Group C shipped 2026-05-12; all Auth Arc code-fix scope closed)
 **Composed:** 2026-05-07
 **Parent:** `DOCS BIG/docs/user-flows-spec.md` (this spec extends §5-§11)
-**Estimate:** ~8-11h across 2-3 sessions (Group A shipped 2026-05-08; Group B exited critical path post-Phase-1 diagnostic, 2026-05-08)
-**Group order locked:** C (Group A shipped 2026-05-08; Group B exited critical path 2026-05-08)
+**Estimate:** ~8-11h across 2-3 sessions (Group A shipped 2026-05-08 ~6h; Group C shipped 2026-05-12 ~6h; Group B exited critical path)
+**Group order:** A → C → B (Group A shipped 2026-05-08; Group C shipped 2026-05-12; Group B exited critical path 2026-05-08)
 
 > This spec extends `user-flows-spec.md` (§5-§11). It covers gaps in
 > Lane's auth surface that user-flows-spec did not address: onboarding
@@ -337,7 +337,11 @@ have.
 
 ## 5. Group C — Forgot-password full build (Findings 5+6)
 
+**Status: SHIPPED 2026-05-12** (single substantive commit; ~6h actual vs ~5-7h estimate). F5 (no forgot-password link on `/login`) + F6 (no `/forgot-password` + `/reset-password` routes) empirically closed.
+
 **Estimate:** ~5-7h. ~280-320 LOC + ~230 LOC tests.
+
+**Path B amendment (consolidated 2026-05-12)**: §5.1-§5.6 below was composed at 2026-05-07 against the assumption that Lane would call Supabase's `resetPasswordForEmail()` directly (which sends Supabase's default template). Ship reality differs at three coherent surfaces below. **Q-AUTH-9 LOCK (Path B Lane-Resend send)**: Lane sends the recovery email via Resend through the `sendEmail` chokepoint. The action calls `supabase.auth.admin.generateLink({type:'recovery', email, options:{redirectTo: ${APP_URL}/auth/callback}})` to produce the action_link token-bearing URL WITHOUT sending; Lane composes the branded email via `forgotPasswordEmail` template + pushes through `sendForgotPasswordEmail` wrapper. Supabase Auth's default recovery template stays at its default config + is never triggered. Rationale: Lane has standardized on Resend-via-sendEmail-chokepoint for all branded transactional email (E1 pattern: invite, ownership, member-removed, signup-notification, auto-promoted-to-owner); using Supabase's template here would create a divergent send path + bypass `ENABLE_TEST_EMAIL_CAPTURE` integration testing. **Q-AUTH-10 LOCK (server-side session pre-validation)**: `/reset-password` page does NOT receive `?token=` in URL. PKCE flow at `/auth/callback` calls `supabase.auth.exchangeCodeForSession()` which sets the Lane-domain session cookie via @supabase/ssr; then redirects to `/reset-password` (no query param). `/reset-password/page.tsx` server component pre-validates the session via `supabase.auth.getUser()`; if no user, renders InvalidResetTokenState. `completePasswordReset` then operates on the established session via `supabase.auth.updateUser({password})`. This is structurally cleaner than the §5.2 spec composition's parameter-passing approach + avoids token leakage in URLs. **Path Q implicit-flow compat shim addendum (new §5.7)**: composed during Step 7 e2e debugging after Lane Dev's backend `flow_type=implicit` configuration was confirmed to override SDK `flowType: 'pkce'`. Defensive at `/login` page; no-op under PKCE; fires under implicit (extracts hash-fragment tokens + setSession + navigates to `/reset-password`). Path P (Supabase Management API project-level fix to migrate backend to PKCE) parked under pre-customer hardening.
 
 ### 5.1 Routes: /forgot-password + /reset-password
 
@@ -360,6 +364,19 @@ consistency. Server-component-then-extract-client-form pattern matches
 D5's `/signup` refactor.
 
 ### 5.2 Server actions: requestPasswordReset + completePasswordReset
+
+**SHIP REALITY (Path B per Q-AUTH-9 lock; see top-of-§5 amendment):** the
+code block below was composed at 2026-05-07 against
+`resetPasswordForEmail()`; ship uses `admin.generateLink({type:'recovery'})`
++ Lane-composed branded email via Resend. `completePasswordReset` adds
+explicit `await supabase.auth.signOut()` before redirect (Step 7 debug
+fix — without sign-out, recovery session bleeds through Lane middleware,
+which then bounces still-authenticated user away from `/login` to
+`/signup?recovery=needs_setup`; sign-out also enforces re-entry of new
+password as security positive). `/reset-password` page server-side
+pre-validates via `supabase.auth.getUser()` per Q-AUTH-10; no
+`?token=` query param in URL. The original code block stays preserved
+below for archaeology + dependency-chain context.
 
 New file: `app/actions/password-reset.ts`. Two server actions, mirror
 C-arc patterns:
@@ -411,24 +428,36 @@ unknown emails by design.
 
 ### 5.3 Email templates (Resend, follows E1 pattern)
 
+**SHIP REALITY (Path B per Q-AUTH-9 lock; reverses §5.3's original (a)
+preference):** Lane chose **(b)** — disable (in practice: never trigger)
+Supabase recovery template + send Lane's template directly via
+`sendEmail`. The action calls `admin.generateLink` to produce the
+action_link WITHOUT sending; Supabase's recovery template stays at
+default config + is never triggered. Rationale (revised from §5.3
+original): Lane has standardized on Resend-via-sendEmail-chokepoint
+for ALL branded transactional email (E1 pattern); using Supabase's
+template for recovery alone would create a divergent send path +
+bypass `ENABLE_TEST_EMAIL_CAPTURE` integration testing. The wrapper
+signature change: `sendForgotPasswordEmail({to, recipientName, resetLink})`
+(not `resetToken`) — `resetLink` is the full action_link from
+`admin.generateLink` response, not composed from a separate token.
+
 New template in `lib/email/templates.ts`:
 `forgotPasswordEmail({ recipientName, resetLink })`. Uses existing
 `layout()` + `button()` helpers. CTA: "Reset your password." Mirrors
 `inviteEmail` shape in structure and copy density.
 
 New wrapper in `lib/email/index.ts`:
-`sendForgotPasswordEmail({ to, recipientName, resetToken })`. Composes
-`resetLink` from `APP_URL + /reset-password?token=...&type=recovery`.
-Uses `sendEmail` chokepoint with `templateName: "forgot_password"` for
-test capture compatibility.
+`sendForgotPasswordEmail({ to, recipientName, resetLink })` (ship — was
+`resetToken` in §5.3 original). Uses `sendEmail` chokepoint with
+`templateName: "forgot_password"` for test capture compatibility.
 
 Note: Supabase Auth's `resetPasswordForEmail` sends its own templated
 email by default. Lane's choices: (a) override via Supabase Auth email
 templates UI to point at Lane's branded template; (b) disable Supabase
 template + send Lane's template directly via `sendEmail`. Group C
-locks **(a)** at composition time — keeps Supabase as the email
-authority + adds Lane branding via Supabase's template editor. Avoids
-divergent send paths.
+ship locks **(b)** per Q-AUTH-9 Path B (§5.3 original preference for (a)
+reversed at ship). Avoids divergent send paths.
 
 ### 5.4 Rate limit (Q-AUTH-3 per-IP + Resend per-email)
 
@@ -478,6 +507,66 @@ banner.
   with `ENABLE_TEST_EMAIL_CAPTURE=1`.
 
 Cumulative ~230 LOC tests.
+
+### 5.7 Path Q — Implicit-flow compat shim (Group C ship addendum, NEW 2026-05-12)
+
+**Defensive code-only shim for Supabase project-level `flow_type=implicit`
+configuration that the SDK's `flowType: 'pkce'` cannot override.**
+
+Composed during Group C Step 7 e2e debugging after empirical
+confirmation: `admin.generateLink({type:'recovery', redirectTo:
+'/auth/callback'})` against Lane Dev returned URLs that
+fragment-redirected through Supabase's `/verify` endpoint to
+`/login#access_token=...&type=recovery` (implicit-flow hash fragment)
+rather than `/auth/callback?code=...` (PKCE query). Root cause: Supabase
+project-level `flow_type` setting overrides SDK `flowType` preference
+for `admin.generateLink` output; `flowType` is only consulted when the
+project supports it.
+
+**Path P** (Supabase Management API project-level fix to migrate Lane
+Dev's backend to PKCE) is the architecturally-correct resolution; parked
+under pre-customer hardening because it requires (a) Management API
+tooling change, (b) coordinated rollout across Lane Dev + Lane App, (c)
+verification that no in-flight recovery tokens rely on implicit-flow at
+the rollout boundary. Path P is tracked in ROADMAP parking lot.
+
+**Path Q** (this shim) closes the runtime symptom defensively without
+the operational tooling change. Composed at `app/(auth)/login/` as two
+files for testability:
+
+- `hash-callback-handler.ts` — pure function `handleHashCallback(hash,
+  setSession, navigate)` with discriminated-union return
+  `HashCallbackResult`. No React, no window globals. Branches: `no_hash`
+  (hash empty or doesn't start with `#`) → no-op; `no_tokens` (hash
+  lacks access_token or refresh_token) → no-op; `wrong_type` (type !==
+  'recovery') → no-op; `set_session_error` (Supabase rejected
+  setSession) → log + no-op; happy path (recovery + tokens valid) →
+  setSession + navigate `/reset-password`.
+- `HashCallbackHandler.tsx` — React component wrapper. `"use client"` +
+  useEffect mount-once + SSR guard. Calls `handleHashCallback(
+  window.location.hash, supabase.auth.setSession, router.replace)`.
+  Renders null. Mounted in `app/(auth)/login/page.tsx`.
+
+**No-op contract under PKCE**: window.location.hash empty → `no_hash`
+return → setSession not called → navigate not called. PKCE flow's
+existing `/auth/callback` exchange remains the sole code path.
+
+**Active contract under implicit**: hash present with recovery tokens →
+setSession establishes Lane-domain cookies → router.replace
+`/reset-password` clears hash + navigates to Q-AUTH-10 pre-validation
+gate.
+
+**Test surface** (`test/hash-callback-handler.test.ts`, 4 pure-function
+tests): (a) recovery hash + tokens → setSession + navigate; (b) empty
+hash → no-op; (c) wrong type → no-op; (d) setSession error →
+console.error + no navigate. Pure-function design means no jsdom env,
+no React Testing Library.
+
+**Deletion plan post-Path-P**: once Path P lands, delete `HashCallbackHandler.tsx`
++ `hash-callback-handler.ts` + their test, remove `<HashCallbackHandler />`
+mount from `/login`, simplify `/auth/callback` to PKCE-only routing. The
+pure-function design + ROADMAP parking-lot entry for Path P keeps the
+deletion path clear.
 
 ---
 
