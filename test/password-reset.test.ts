@@ -23,12 +23,14 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 const {
   mockGenerateLink,
   mockUpdateUser,
+  mockSignOut,
   mockRateLimit,
   mockSendForgotPasswordEmail,
   mockRedirect,
 } = vi.hoisted(() => ({
   mockGenerateLink: vi.fn(),
   mockUpdateUser: vi.fn(),
+  mockSignOut: vi.fn(),
   mockRateLimit: vi.fn(),
   mockSendForgotPasswordEmail: vi.fn(),
   mockRedirect: vi.fn(),
@@ -44,10 +46,16 @@ vi.mock("@/lib/supabase/admin", () => ({
   })),
 }));
 
+// completePasswordReset calls supabase.auth.signOut() after
+// supabase.auth.updateUser({password}) to clear the recovery session
+// before redirecting to /login?recovery=success — without sign-out,
+// Lane's middleware bounces the still-authenticated user away from
+// /login. Mock both methods to support both happy + error paths.
 vi.mock("@/lib/supabase/server", () => ({
   createClient: vi.fn(async () => ({
     auth: {
       updateUser: mockUpdateUser,
+      signOut: mockSignOut,
     },
   })),
 }));
@@ -202,8 +210,9 @@ describe("requestPasswordReset()", () => {
 // ─── completePasswordReset (4 tests) ──────────────────────────────────
 
 describe("completePasswordReset()", () => {
-  it("happy path: valid matching 8+ char password → updateUser + redirect to /login?recovery=success", async () => {
+  it("happy path: valid matching 8+ char password → updateUser + signOut + redirect to /login?recovery=success", async () => {
     mockUpdateUser.mockResolvedValueOnce({ data: { user: { id: "u1" } }, error: null });
+    mockSignOut.mockResolvedValueOnce({ error: null });
 
     const formData = new FormData();
     formData.append("newPassword", "validPass123");
@@ -212,6 +221,9 @@ describe("completePasswordReset()", () => {
     await completePasswordReset(formData);
 
     expect(mockUpdateUser).toHaveBeenCalledWith({ password: "validPass123" });
+    // signOut clears recovery session before redirect — without it, Lane's
+    // middleware bounces the still-authenticated user away from /login.
+    expect(mockSignOut).toHaveBeenCalled();
     expect(mockRedirect).toHaveBeenCalledWith("/login?recovery=success");
   });
 
