@@ -33,3 +33,6 @@ Misc/
 
 # TypeScript incremental build cache
 *.tsbuildinfo
+
+# QA pack — programmatic verification artifacts (Q-F1-1+Q-F2-1 lock relaxation)
+qa-pack/

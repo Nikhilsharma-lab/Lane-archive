@@ -7,6 +7,87 @@ All notable changes are documented here. Update this file with every PR before m
 
 ---
 
+## 2026-05-13 — Manual QA Checks 4-14 VERIFIED (F1+F2 manual QA close; F3 PART 0 unblocked)
+
+**Q-F2-7 hard-gate cleared.** Manual QA Checks 4-14 — previously blocked across F1+F2 by Q-AUTH-4/5 (Auth Arc Group A) and F5+F6 (Auth Arc Group C) — verified via programmatic-capture + human-visual-review hybrid. F3 PART 0 (production deploy gate) unblocked.
+
+### Scope (11 checks)
+
+| Check | Surface | Mechanism | Result |
+|---|---|---|---|
+| 4 | inviteEmail render | HTML render to `qa-pack/emails/04-invite.html` + browser preview | Closed with findings |
+| 5 | signupNotificationEmail render | HTML render → review | Closed with findings |
+| 6 | ownershipTransferredEmail (new owner) render | HTML render → review | Closed with findings |
+| 7 | ownershipTransferConfirmationEmail (old owner) render | HTML render → review | Closed with findings |
+| 8 | memberRemovedEmail render | HTML render → review | Closed with findings |
+| 9 | forgotPasswordEmail (Group C addition) render | HTML render → review | Closed with findings |
+| 10 | /signup polish | Playwright full-page screenshot → review | Closed clean |
+| 11 | /invite/&lt;token&gt; polish | Playwright full-page screenshot → review | Closed with minor findings |
+| 12 | /settings/{members, workspace, profile} polish | 3 Playwright screenshots → review | Closed with 2 findings |
+| 13 | /dashboard + 2 team routes polish | 3 Playwright screenshots → review | Closed with 3 findings |
+| 14 | multi-tab session sanity + invite click-through | 2 e2e specs | All pass (multi-tab 2/2, d1-members 4/4) |
+
+### Approach — Q-F1-1 + Q-F2-1 lock relaxation precedent (1st instance)
+
+The original locks framed Manual QA as session-mode human-driven browse (Q-F1-1) + session-mode manual click-through (Q-F2-1). Relaxed at QA-pack composition time to **programmatic capture + human review of artifacts**:
+
+- 6 email templates rendered via `scripts/_qa-render-emails.ts` (throwaway) to `qa-pack/emails/*.html`
+- 8 screen routes captured via `e2e/_qa-screenshots.spec.ts` (throwaway, 8 tests serial; createTestUser + createTestWorkspace fixtures + direct team INSERT for team-scoped routes) to `qa-pack/screens/*.png`
+- 2 multi-tab session-invalidation tests via `e2e/_qa-multi-tab.spec.ts` (throwaway, 2 tests; UI-driven sign-out from context 1; verifies tab 2 reload redirects to /login)
+- d1-members re-run for invite-link click-through (4/4 pass)
+
+Human time reduced from ~45 min spec to ~20 min actual (visual review of pre-captured artifacts; no live-browse). Precedent worth tracking — 1st instance of this lock-relaxation class.
+
+### Findings (12 parking-lot bullets a-l; all P2/P3 or strategic)
+
+- **(a)** Manual QA Checks 4-14 VERIFIED — lands at this commit
+- **(b)** Q-F1-1 + Q-F2-1 lock relaxation precedent — programmatic+review (1st instance)
+- **(c)** E6 ownership_transferred grammar bug — "They are now a admin" → "an admin" (1-char fix; user-facing template; embarrassing if missed at GTM) — **P2**
+- **(d)** E5 signup_notification raw ISO timestamp — render human-readable (e.g., "May 13, 2026 at 4:03 AM UTC"); template or caller-side format — **P2**
+- **(e)** E8 member_removed footer copy contradicts content — recipient was just removed; "you're part of a Lane workspace" is wrong. Rewrite or drop footer for this template specifically — **P2**
+- **(f)** Brand-wrapper polish cluster (broadened from email-only to cross-surface per QA review):
+    1. Vertical gap between email-client chrome and Lane wordmark (~200px dead space at first scroll; same shape on `/signup` + `/invite/<token>` over tall viewports)
+    2. Lane wordmark undersized + orphaned (size up + mark, or drop and let card carry brand; missing entirely on `/invite/<token>`)
+    3. Bordered metadata box pattern affords "input field" + competes with CTA — fix 3 of 6 (E4 invite expiry, E5 founder nudge, E9 reset disclaimer); keep E7's bordered (security-warning context defensible)
+    4. H1 vs subject inconsistency (E4) + passive voice "Ownership transferred" (E7) — minor copy refinements
+- **(g)** Settings/profile page heading "Account" vs sidebar item "Profile" — D3 ship residual; one-line `<h1>` fix — **P2**
+- **(h)** Settings/members pill style mismatch — "Owner" solid-black filled label vs "Pending" light-orange status indicator; two visual systems on one page — **P3** (design rationale + visual harmonization)
+- **(i)** Dashboard red "1 Issue" badge bottom-left — investigate whether dev-overlay artifact (Turbopack warning indicator) OR real runtime warning; suppress in screenshot pack OR name + fix the warning — **INVESTIGATE first; P-level pending**
+- **(j)** Team active-requests + commitments empty-state cards left-aligned within wide content area; reads as ragged-right — **P3** (center cards or constrain content width)
+- **(k)** Team active-requests empty state lacks CTA-to-create-first-request — first-time-user discoverability gap; concrete: add "Submit a request" button — **P2**
+- **(l)** Light app vs dark emails theme bifurcation — biggest brand-consistency observation; pre-GTM strategic call — **STRATEGIC** (your direction)
+
+### Sub-arc canon-16 sub-class A catches (in-place strengthening; no new bullets)
+
+Two additional catches during QA pack composition fold into existing empirical case:
+
+1. **6th path-list-verification catch** at Sub-Step B compose: prompt's `/dashboard/settings/*` routes drifted from production `/settings/*` paths (settings tree lives in `(settings)` route group not `(dashboard)`; route groups URL-invisible). Caught pre-compose at `find`-based recon; spec corrected before run.
+2. **7th SDK-API-shape catch** at Sub-Step C first run: initial `admin.auth.admin.signOut(userId, 'global')` invocation — Supabase SDK signature is `signOut(jwt, scope)` not `signOut(userId, scope)`. Caught at first test run; fix-forwarded to UI-driven sign-out via sidebar dropdown "Log out" (cleaner test of the spec-intent invariant anyway).
+
+**Combined Group C + Manual QA arc catch density is firm trigger for spec-recon-must-include-runtime-behavior codification at next discipline canon review** (5 catches at Group C PART 1 + 1 at Group C Step 8 signOut-mock + 2 at Manual QA = 8 single-arc-window catches across spec/test/SDK surfaces; pattern stable across composition + test + integration boundaries).
+
+### Cleanup
+
+Throwaway artifacts deleted at QA close:
+- `scripts/_qa-render-emails.ts`
+- `e2e/_qa-screenshots.spec.ts`
+- `e2e/_qa-multi-tab.spec.ts`
+- `qa-pack/` directory (HTML emails + PNG screenshots; gitignored throughout, never staged)
+
+Patterns preserved in git history of the prior commits' test runs; reusable as templates.
+
+### Discipline notes
+
+- **Discipline canon stays at 18** — no new codifications; canon-16 sub-class A empirical case strengthened in-place with arc narrative (8 single-arc catches); Working Rule 1 (Recon-finding) operative throughout (recon at Sub-Step A confirmed 6 templates already shipped from E1+C-arc+Group-C; Sub-Step B confirmed e2e fixtures already shipped from D-Playwright; Sub-Step C confirmed `logout` action + sidebar UI already shipped from D5+F1).
+- **Active parking-lot count 183 → 195** (+12 / -0 per ROADMAP authoritative).
+- **57th run of pre-push CI status check discipline** (Sub-Step E pre-commit verification; push pending authorization).
+
+### Next session
+
+**F3 PART 0 unblocked** (production deploy gate). Q-F2-7 hard-gate cleared. Then F4 production smoke + F5 ROADMAP close + Week 8 GTM. **RLS Architectural Cleanup Arc** remains DEFERRED with refined post-Tier-4 scope. **Path P (Supabase Management API project-level migration from `flow_type=implicit` → PKCE)** parked under pre-customer hardening.
+
+---
+
 ## 2026-05-12 — Auth Arc Group C SHIPPED (F5 + F6 closed; full forgot-password flow + Path Q implicit-flow compat shim)
 
 **Single substantive commit closing Auth Arc Group C — forgot-password full build (Findings 5+6).** Lane gains end-to-end self-service password recovery: `/login` → "Forgot password?" → `/forgot-password` → reset email → action_link → Supabase `/verify` → `/auth/callback` (PKCE exchange) → `/reset-password` → submit → `/login?recovery=success` → sign in. Implicit-flow compat shim (Path Q) at `/login` handles Lane Dev's pre-existing Supabase project-level `flow_type=implicit` configuration that the SDK's `flowType: 'pkce'` cannot override.
