@@ -7,6 +7,145 @@ All notable changes are documented here. Update this file with every PR before m
 
 ---
 
+## 2026-05-13 — Discipline canon review: 1 codification + 2 sub-class/example expansions + 1 sub-bullet + 1 parked candidate (canon 18 → 19)
+
+**Single terminal commit closing a focused Discipline Canon Review** across 4 firm codification candidates + 1 tracking candidate flagged at the Manual QA arc close (earlier today). Canon ratchets **18 → 19** via 1 new top-level rule (file hygiene class); 2 candidates extend canon-16's sub-class structure in-place; 1 candidate downgrades to parking-lot tracking with parked wording; 1 candidate codifies as sub-bullet under existing Pre-push CI status check section.
+
+### Sub-Step 2 — Candidate 1: spec-recon-must-include-runtime-behavior
+
+**Placement: new sub-class C under canon-16** ("Verify runtime behavior at recon time before composing against assumptions"). Sub-class structure grows from A+B to **A+B+C**:
+
+- (A) Runtime type drift — declared types ≠ runtime values (4 instances; unchanged this review)
+- (B) Production behavior drift — composer's model of Lane's own production state diverges from production (17 instances after this review; was 11; see Candidate 2 below)
+- **(C) NEW — Compose-time external-contract drift** — composer's model of EXTERNAL service contracts (SDK signatures, API response shapes, configuration semantics, service-vs-SDK config hierarchy, test-framework matcher semantics) diverges from actual SDK source or service behavior. Distinct from A (runtime type system lies) and B (production code does Y not X): drift is AT COMPOSE TIME, in the assertion itself, before any code runs.
+
+**Empirical case at 7 single-arc catches** (Auth Arc Group C + Manual QA close, 2026-05-12 → 2026-05-13):
+
+1. Group C Step 4 — PKCE/exchange architectural gap (composition's `redirectTo` targeted `/reset-password` directly; PKCE requires `/auth/callback` exchange step first to establish cookies via `@supabase/ssr`).
+2. Group C — unit test matcher mismatch (`expect.stringContaining("action_link")` checked literal string in URL value; `action_link` is the response key name, not URL contents).
+3. Group C — TEST_PREFIX case-sensitivity (Supabase lowercases email local-part; `auth-arc-C-vitest-` returned as `auth-arc-c-vitest-`).
+4. Group C Step 7 — Lane Dev implicit-flow project-level setting overrides SDK `flowType: 'pkce'` (`admin.generateLink` uses project-level config; SDK setting only consulted when project supports it).
+5. Group C Step 7 — recovery session bleed (without explicit `signOut`, recovery cookie persisted; Lane middleware bounced still-authenticated user to `/signup?recovery=needs_setup`).
+6. Group C Step 8 — `signOut` mock orphan (production `completePasswordReset` had `await supabase.auth.signOut()` added late; unit test mock not re-synced; CI red at `5dd6c15` → fix-forward at `b834e90`).
+7. Manual QA Sub-Step C — `admin.signOut(jwt, scope)` SDK signature vs assumed `(userId, scope)` (SDK source's `signOut` takes JWT not userId; fix-forwarded to UI-driven sign-out via sidebar dropdown).
+
+Common shape: composer-assertion-vs-external-contract drift caught at compose time, before any code runs against the assumption. Sub-class C names this new failure mode + the recon discipline that catches it (see canon-16's sub-class C body for 4 mitigations specific to external-contract recon).
+
+**Effect:** canon count stays **18**; canon-16 cumulative narrative grows.
+
+### Sub-Step 3 — Candidate 2: path-list verification at composition-prompt start
+
+**Placement: two-part under canon-16 sub-class B** — (i) 5th example bullet under sub-class B's examples list (failure-mode tagging); (ii) 4th mitigation bullet under canon-16's unified Mitigations subsection (procedural discipline).
+
+**(i) Sub-class B 5th example:** "File path / route path / symbol export name drift from prompt or composition draft to production..." — explicitly distinguished from semantic drift (NAMES/LOCATIONS vs contract semantics) but same epistemic root (composer's model of production differs from production's actual state).
+
+**(ii) Canon-16 Mitigations 4th bullet:** "For prompt-listed file paths, route paths, and symbol export names: verify each against the actual repo via `find`, `ls`, or `grep` BEFORE composing. Example recon commands: [find / ls / grep examples]. Prompt drift from production paths is a recurring sub-class B flavor — codified at the 2026-05-13 Discipline Canon Review after 6 catches at pre-compose recon. Path-list verification at composition-prompt start is cheap (~30 seconds per multi-file prompt) and catches drift that passes tsc/lint silently."
+
+**Empirical case at 6 catches** (12th-17th sub-class B instances):
+
+1. Group A — seed file path: prompt said `scripts/seed-sample-team.ts`; actual is `app/actions/seed-sample-team.ts`.
+2. Group A — admin client export name: prompt said `createSupabaseAdmin`; actual is `createAdminClient`.
+3. Group A — test file directory: prompt said `test/auth-context.test.ts` (unit); actual is `test/integration/auth.test.ts` (integration tier per project convention).
+4. Group A — migration filename convention drift.
+5. Group A — CHANGELOG location: prompt said `DOCS BIG/docs/CHANGELOG.md`; actual is repo root.
+6. Manual QA Sub-Step B — settings routes: prompt said `/dashboard/settings/*`; actual is `/settings/*` (route group `(settings)` URL-invisible).
+
+**Effect:** canon count stays **18**; canon-16 sub-class B examples grow 4 → 5; Mitigations grow 3 → 4; cumulative instances grow 11 → 17 within sub-class B.
+
+### Sub-Step 4 — Candidate 3: throwaway `_-prefix` cleanup pattern
+
+**Placement: new top-level rule** — `## Throwaway script file hygiene` (orthogonal to existing rules; about session-scope artifact lifecycle — naming + run-cycle + cleanup + enforcement; not naturally fitting under Commit discipline (which covers commit boundaries) or Pre-edit composition discipline (which covers recon)).
+
+**Required pattern (5 steps):** compose throwaway → run → preserve pattern in commit body / arc narrative / git history of test runs → delete at arc close → `.gitignore` enforcement (defense-in-depth against accidental staging).
+
+**Empirical case at 6+ instances** spanning C+D+E+F+Auth-Arc+QA arcs:
+
+- 2026-04-19: `_pc-test.mjs`, `_pc-diag.mjs`, `_a1-preflight.mjs` (pre-A1 cleanup diagnostics).
+- C2/C3/C4 + D1 arcs: `_check-migrations-applied.mjs`, `_check-leftat-exists.mjs`, `_test-create-with-id.mjs`, etc.
+- 2026-05-08 (Group A): `_a-remediation.ts` (DRY-RUN stuck-account remediation).
+- 2026-05-08 (`.env.local` rotation incident): `_rotate-creds-incident.ts`, `_finalize-rotation.ts`.
+- 2026-05-12 (Group C Step 7): probe scripts for SDK response shape + flow_type confirmation.
+- 2026-05-13 (Manual QA pack): `_qa-render-emails.ts`, `_qa-screenshots.spec.ts`, `_qa-multi-tab.spec.ts`.
+
+Pre-existing local convention at "Smoke prerequisite verification — programmatic preferred" sub-bullet mentioned `scripts/_*.ts` for programmatic smoke; this rule generalizes the convention across all throwaway script classes.
+
+**`.gitignore` enforcement (3 patterns added at this commit):**
+```
+scripts/_*.ts
+scripts/_*.mjs
+e2e/_*.spec.ts
+```
+
+Rationale for including `.gitignore` in this commit (single-logical-change discipline): the `.gitignore` additions ARE the new canon rule's enforcement teeth; codifying the rule without the teeth would ship an unbacked discipline. Infrastructure config that directly supports the new canon entry belongs with the canon commit.
+
+**Effect:** canon count ratchets **18 → 19**.
+
+### Sub-Step 5a — Candidate 4: verifier-prose-as-durable-artifact — DOWNGRADED TO TRACKING
+
+**Decision: do not codify; refresh parking-lot entry with parked canonical wording.**
+
+Reason: 4 of 5 known instances are Group C single-session (correlated, not independent); 5th instance (Group A Step 7) is loose/unspecified. Pattern is real and wording is good — but codifying on thin/clustered evidence creates retroactive amendment cost that exceeds the cost of waiting for 1+ independent arc-level instance.
+
+Parking-lot entry refreshed with:
+- 3-phase pattern description (question → probe → prose)
+- Proposed canonical wording parked inline ("Verified-claim discipline" — every "verified via X" claim MUST link to a durable artifact OR be explicitly time-bounded)
+- Trigger to codify: 1+ additional independent arc-level instance lands; copy parked wording verbatim into WORKING-RULES at sibling placement under `## Living docs rule`.
+- Empirical case (5 instances, thin/clustered).
+
+When the next independent instance lands, codification fires cleanly — no re-litigation needed.
+
+**Effect:** canon count stays **19**; ROADMAP parking-lot entry refreshed.
+
+### Sub-Step 5b — Candidate (m): CI infrastructure stall heuristic — CODIFY
+
+**Placement: sub-bullet under existing `## Pre-push CI status check` section** (sibling to the existing E1 24th-run "verify failure mode matches diagnosis" empirical strengthening nuance).
+
+**Rule body:** When CI fails or stalls, distinguish Lane-code-side failure from CI-infrastructure-side failure. Lane-code-side failures get fix-forward commits; infrastructure-side stalls get `gh run cancel <id> && gh run rerun <id> --failed`. Lane code is INNOCENT UNTIL PROVEN GUILTY via clean-runner repro.
+
+**4 diagnostic signals + concrete recovery procedure + 3-instance empirical case:**
+
+1. 2026-05-01: PGDG public mirror `curl 503` during D3 pg-tap CI; resolved by `gh run rerun --failed` (D3 apostrophe-escape fix-forward at `83a78ca` was unrelated).
+2. 2026-05-05: Tier 1 Node 20→22 bump (PR #93 + downstream `06485d0`); GitHub runner-pool exhaustion held CI queued for hours; resolved when runners freed.
+3. 2026-05-13: Manual QA close push (`bb2c451`); Playwright stuck 1h 56min on `Install system deps only (cache hit)` apt step (6 of 7 CI jobs green; only Playwright hung); cancelled + re-ran failed jobs; cleared on next runner.
+
+Sibling to the E1 24th-run "verify failure mode matches diagnosis before assuming the staged change fixes it" nuance — both disciplines distinguish push-to-fix-real-issue from push-against-transient-failure, at different lifecycle points (fail-time vs push-time).
+
+**Effect:** canon count stays **19**; Pre-push CI status check section grows with new sub-bullet.
+
+### Cumulative canon delta summary
+
+| Sub-step | Surface | Count |
+|---|---|---|
+| 2 (Candidate 1) | New sub-class C under canon-16 | 0 |
+| 3 (Candidate 2) | Sub-class B 5th example + Mitigations 4th bullet | 0 |
+| 4 (Candidate 3) | New top-level rule `## Throwaway script file hygiene` | +1 |
+| 5a (Candidate 4) | Parking-lot refresh; no canon edit | 0 |
+| 5b (Candidate m) | Sub-bullet under `## Pre-push CI status check` | 0 |
+| **Total** | **18 → 19** | **+1** |
+
+Canon-16 cumulative empirical case grows from 17 → **30 instances** (4 type-drift + 17 sub-class B behavior/comment/path drift + 7 sub-class C compose-time external-contract drift + 2 preventive cases). The three sub-classes now span the full spectrum of composer-vs-production drift: A (runtime type system lies), B (production code does Y not X, or paths/comments drift from production state), C (composer's model of external service contracts diverges from actual SDK source or service behavior at COMPOSE TIME).
+
+### Parking-lot impact
+
+- 4 codification candidates RESOLVED: Candidates 1 + 2 + 3 + (m) codified per placement decisions above. Candidate 4 refreshed (downgrade to tracking; wording parked).
+- ROADMAP active items: **195 → 192** (+1 candidate 4 refresh entry; -4 resolutions = -3 net active).
+- `.gitignore` adds 3 patterns (`scripts/_*.ts`, `scripts/_*.mjs`, `e2e/_*.spec.ts`) — enforces the new top-level rule.
+- 58th run of pre-push CI status check discipline (Sub-Step 7 pre-commit verification).
+
+### Next session
+
+**F3 PART 0 (production deploy gate)** unblocked — Q-F2-7 hard-gate cleared at Manual QA close (this morning's bb2c451 commit). F3 PART 0 → F4 production smoke → F5 ROADMAP close → Week 8 GTM. The 4 codifications shipped in this commit sharpen the discipline for the remaining F-arc surfaces before they ship to production. **RLS Architectural Cleanup Arc** + **Path P (Supabase Management API project-level migration)** both remain DEFERRED per pre-customer hardening framing.
+
+### Files in this commit
+
+- `DOCS BIG/docs/WORKING-RULES.md` (canon edits: sub-class C body + Mitigations bullet 4 + Discipline Canon Review empirical strengthening paragraph + Pre-push CI sub-bullet + new top-level rule `## Throwaway script file hygiene`)
+- `.gitignore` (3 new patterns for `_-prefix` enforcement)
+- `CHANGELOG.md` (this entry)
+- `DOCS BIG/docs/ROADMAP.md` (parking-lot refresh; active count 195 → 192; Next-session pointer rewrite to F3 PART 0)
+- `CLAUDE.md` (sprint header extend; Last Updated bump; Part 16 entry; footer)
+
+---
+
 ## 2026-05-13 — Manual QA Checks 4-14 VERIFIED (F1+F2 manual QA close; F3 PART 0 unblocked)
 
 **Q-F2-7 hard-gate cleared.** Manual QA Checks 4-14 — previously blocked across F1+F2 by Q-AUTH-4/5 (Auth Arc Group A) and F5+F6 (Auth Arc Group C) — verified via programmatic-capture + human-visual-review hybrid. F3 PART 0 (production deploy gate) unblocked.

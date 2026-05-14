@@ -69,11 +69,74 @@ These rules were developed across the April 14-16, 2026 sessions. They exist bec
   - Audit emissions / events that spec mandates but production action
     code doesn't yet emit — composition tests assert against a row
     that was never written.
+  - File path / route path / symbol export name drift from prompt or
+    composition draft to production: prompt specifies
+    `scripts/seed-sample-team.ts` (composer's mental file model);
+    production has the file at `app/actions/seed-sample-team.ts`.
+    Or: prompt's `revalidatePath("/dashboard/settings/members")`
+    silently no-ops because the route lives in route group
+    `(settings)` not `(dashboard)`. Composition references wrong path;
+    shape-checks pass at tsc (paths are strings) but write fails at
+    apply time, or — worse — silently misfires at runtime when a
+    no-op operation succeeds against a non-existent path. Distinct
+    from other sub-class B examples in that the drift is about
+    NAMES/LOCATIONS, not contract semantics — but same epistemic
+    root: composer's model of production differs from production's
+    actual state.
 
-  Both modes hide because the surface signal (type signature, spec
-  text, prior-batch precedent) gives false confidence. Only reading
-  the actual production code at recon time exposes the drift before
-  composition.
+  **(C) Compose-time external-contract drift** — composition draft
+  (prompt, spec, memory, prior-arc precedent) asserts something about
+  external-service contracts (SDK signatures, API response shapes,
+  configuration semantics, service-vs-SDK config hierarchy) that
+  diverges from the actual SDK source or service behavior. Distinct
+  from sub-class A (type system lies at runtime) and sub-class B
+  (production code does Y not X): the drift here is at COMPOSE TIME,
+  in the assertion itself, before any code runs against the
+  assumption.
+
+  Examples:
+  - Composition assumes `admin.signOut(userId, scope)` signature; SDK
+    source is `signOut(jwt, scope)`. Caught at first test run; correct
+    path is UI-driven sign-out (semantically equivalent +
+    production-code-aligned).
+  - Composition assumes Supabase `flowType: 'pkce'` SDK setting
+    overrides backend project-level `flow_type=implicit`. Reality:
+    `admin.generateLink` uses project-level config; SDK setting is
+    only consulted when the project supports it.
+  - Composition assumes `expect.stringContaining("action_link")`
+    matches the URL value. Reality: `action_link` is the response
+    *key name*, not a URL substring; the URL value is the action_link's
+    contents.
+  - Composition assumes Supabase preserves email capitalization in
+    admin API queries. Reality: Supabase normalizes email local-part
+    to lowercase before storage; `auth-arc-C-vitest-...` returns as
+    `auth-arc-c-vitest-...` from `admin.listUsers`.
+  - Composition draft for password recovery assumes the recovery
+    email's action_link redirects directly to `/reset-password`.
+    Reality: PKCE requires an `/auth/callback` exchange step first to
+    establish session cookies via `@supabase/ssr`.
+
+  Mitigations during recon (sub-class C specific):
+  - For SDK signatures and response shapes, open the actual SDK source
+    (e.g., `node_modules/@supabase/supabase-js/dist/.../api.d.ts`) and
+    read the type signature directly. Don't quote from memory or
+    composition prompts.
+  - For service configuration (flow types, rate limits, project-level
+    settings), read the live state from the service dashboard or via
+    admin API at recon, not from SDK config inspection alone.
+  - For test-framework assertions about response shape (matchers,
+    type guards), verify the actual response payload via a one-off
+    probe before locking the matcher — particularly for matchers that
+    target "shape" rather than equality.
+  - Service-level configuration (project settings, backend defaults)
+    takes precedence over SDK-level configuration. When the SDK
+    appears to ignore a setting, suspect a hierarchy override; verify
+    via dashboard or admin API.
+
+  All three modes hide because the surface signal (type signature, spec
+  text, prior-batch precedent, SDK API memory) gives false confidence.
+  Only reading the actual production code / service contract at recon
+  time exposes the drift before composition.
 
   Mitigations during recon:
   - Print runtime types of values crossing system boundaries
@@ -84,6 +147,18 @@ These rules were developed across the April 14-16, 2026 sessions. They exist bec
     batch test fixtures.
   - Verify exact error message strings by grep on production code,
     not by quoting spec verbatim into assertions.
+  - For prompt-listed file paths, route paths, and symbol export
+    names: verify each against the actual repo via `find`, `ls`, or
+    `grep` BEFORE composing. Example recon commands:
+        find app -type f -name "page.tsx" | grep <route-fragment>
+        ls scripts/ app/actions/ | grep <filename-pattern>
+        grep -rn "export.*<symbol-name>" lib/ db/
+    Prompt drift from production paths is a recurring sub-class B
+    flavor — codified at the 2026-05-13 Discipline Canon Review after
+    6 catches at pre-compose recon (5 across Auth Arc Group A + 1 at
+    Manual QA Sub-Step B). Path-list verification at composition-
+    prompt start is cheap (~30 seconds per multi-file prompt) and
+    catches drift that passes tsc/lint silently.
 
   Rule established 2026-05-02 (D-Playwright Commit 3) after three
   independent type-drift instances; expanded 2026-05-03 (F1 close)
@@ -233,6 +308,55 @@ These rules were developed across the April 14-16, 2026 sessions. They exist bec
   expansion to encompass durable-state documentation drift extends
   the rule's surface from "code as source-of-truth" to "all
   durable artifacts as source-of-truth interfaces."
+
+  Empirical case strengthening (Discipline Canon Review, 2026-05-13):
+  sub-class B grew by 6 path-list-drift instances + sub-class C
+  newly added with 7 compose-time external-contract drift instances.
+
+  **Sub-class B 12th-17th instances** (path-list drift; Sub-Step 3
+  of Discipline Canon Review):
+  - 12th — Group A seed file path: prompt said
+    `scripts/seed-sample-team.ts`; actual is
+    `app/actions/seed-sample-team.ts`.
+  - 13th — Group A admin client export name: prompt said
+    `createSupabaseAdmin`; actual is `createAdminClient`.
+  - 14th — Group A test file directory: prompt said
+    `test/auth-context.test.ts` (unit); actual is
+    `test/integration/auth.test.ts` (integration tier per project
+    convention).
+  - 15th — Group A migration filename convention drift.
+  - 16th — Group A CHANGELOG location: prompt said
+    `DOCS BIG/docs/CHANGELOG.md`; actual is repo root.
+  - 17th — Manual QA Sub-Step B settings route prefix: prompt said
+    `/dashboard/settings/*`; actual is `/settings/*` (route group
+    `(settings)` URL-invisible).
+
+  **Sub-class C 1st-7th instances** (compose-time external-contract
+  drift; Sub-Step 2 of Discipline Canon Review; full enumeration in
+  this commit's CHANGELOG entry):
+  - 1st — Group C Step 4 PKCE/exchange architectural gap (redirectTo
+    targeting / cookie-establishment chain).
+  - 2nd — Group C unit test matcher mismatch
+    (`expect.stringContaining("action_link")` vs response key name).
+  - 3rd — Group C TEST_PREFIX case-sensitivity (Supabase email
+    local-part lowercase normalization).
+  - 4th — Group C Step 7 Lane Dev implicit-flow project-level
+    setting overrides SDK `flowType: 'pkce'`.
+  - 5th — Group C Step 7 recovery session bleed without explicit
+    `signOut` (Lane middleware bounce).
+  - 6th — Group C Step 8 `signOut` mock orphan in unit test
+    (production-code-edit + mock-shape drift).
+  - 7th — Manual QA Sub-Step C `admin.signOut(jwt, scope)` SDK
+    signature vs assumed `(userId, scope)`.
+
+  **Empirical case at 30 instances total** (4 type-drift + 17 sub-
+  class B behavior/comment/path drift + 7 sub-class C compose-time
+  external-contract drift + 2 preventive cases). Canon-16's three
+  sub-classes now span the full spectrum of composer-vs-production
+  drift: A (runtime type system lies), B (production code does Y
+  not X, or paths/comments drift from production state), C
+  (composer's model of external service contracts diverges from
+  actual SDK source or service behavior at COMPOSE TIME).
 
 ### Pre-composition recon on architecture-sensitive surfaces
 
@@ -1224,6 +1348,66 @@ this push is supposed to fix?" — distinguishes _push to fix_ from
 _investigate before any push_.
 before the discipline was codified.
 
+**CI infrastructure stall heuristic — cancel + re-run, not
+fix-forward.** When CI fails or stalls, distinguish Lane-code-side
+failure (test regression, lint error, build error) from
+CI-infrastructure-side failure (GitHub Actions runner-pool
+exhaustion, apt-mirror flake, PGDG mirror 503, network timeout,
+hung apt-get step). Lane-code-side failures get fix-forward commits;
+infrastructure-side stalls get `gh run cancel <id> && gh run rerun
+<id> --failed`.
+
+Diagnostic signals for infrastructure-side failure:
+- A specific step (apt install, npm ci, action setup) hung
+  indefinitely on a previously-working configuration.
+- All Lane-code-side jobs (Unit Tests, Lint, Coverage, Build) green;
+  one infrastructure-leaning job (Playwright system deps, runner
+  setup) stuck or failed mid-step.
+- Failure mode is "step duration anomaly" (~2h on a 30-90s step)
+  rather than "test assertion failed" or "exit code 1 with
+  code-level error".
+- Recent dependency bump that altered runner-side requirements
+  (Node version, apt package version, action version).
+
+Recovery procedure:
+```
+gh run cancel <id>     # propagates within ~15 seconds
+# wait for cancellation to complete
+gh run rerun <id> --failed
+# other jobs that were green stay green; only failed/cancelled
+# jobs retry on a fresh runner
+```
+
+Lane code is INNOCENT UNTIL PROVEN GUILTY via clean-runner repro.
+Fix-forwarding Lane code against an infrastructure-side stall ships
+a code change that does nothing to address the root cause AND
+pollutes the commit history with a misleading "fix" that doesn't.
+
+Three documented instances:
+- 2026-05-01: PGDG public mirror `curl 503` during D3 pg-tap CI;
+  resolved by `gh run rerun --failed` (transient mirror flake;
+  the D3 apostrophe-escape fix-forward at `83a78ca` was unrelated
+  to this CI red).
+- 2026-05-05: Tier 1 Node 20→22 bump (PR #93 + downstream `06485d0`);
+  extended GitHub runner-pool exhaustion held CI queued for hours;
+  resolved when runners freed (no code change required).
+- 2026-05-13: Manual QA close push (`bb2c451`); Playwright stuck
+  1h 56min on `Install system deps only (cache hit)` apt step
+  (all other 6 CI jobs green; only Playwright hung); cancelled +
+  re-ran failed jobs; cleared on next runner.
+
+Sibling to the "verify failure mode matches diagnosis before
+assuming the staged change fixes it" nuance documented at the E1
+fix-forward 24th-run empirical strengthening above. Both
+disciplines distinguish push-to-fix-real-issue from
+push-against-transient-failure. The 24th-run nuance applied at
+push-time when CI was already red and a fix was being proposed;
+this rule applies at fail-time before any push is even considered.
+
+Rule established 2026-05-13 (Discipline Canon Review at this
+commit's SHA) after the 3rd documented infrastructure-side stall
+reached the codification threshold.
+
 ## Commit discipline
 - Claude Code does NOT commit. Every commit is manual after human review.
 - Read the full `git diff` before committing. Don't skim.
@@ -1267,6 +1451,72 @@ Applicability is not optional — each item requires a deliberate
 check, not "I'll remember if it applied." The session-end docs
 commit is never deferred to "a future cleanup session." Deferring
 is how stored-claims drift enters the record.
+
+## Throwaway script file hygiene
+
+**Throwaway scripts use `_-prefix` and never enter commits.**
+Session-scope diagnostic, probe, capture, smoke, and one-shot
+remediation scripts go in `scripts/_*.ts`, `scripts/_*.mjs`, or
+`e2e/_*.spec.ts` (any `_-prefix` location). The convention signals
+"session-scope; delete at session close; never staged."
+
+Required pattern:
+1. Compose throwaway at session-scope (e.g.,
+   `scripts/_qa-render-emails.ts`).
+2. Run it; verify outputs.
+3. Preserve the pattern in the substantive commit's body (CHANGELOG
+   entry, commit-message body, or arc narrative) and/or the git
+   history of the test runs the script enabled.
+4. Delete the script from the working tree at arc close.
+5. `.gitignore` adds `_-prefix` patterns for hard enforcement
+   (defense-in-depth against accidental staging).
+
+Pattern's load-bearing role: throwaway scripts make recon, capture,
+smoke, and remediation cheap to compose without inheriting
+maintenance burden. Gitignore enforcement prevents the failure mode
+where session-scope scripts accidentally accumulate in `main` (each
+"I'll clean it up later" instance is a maintenance debt eventually
+paid as a cleanup arc).
+
+Empirical case across 6+ instances spanning C+D+E+F+Auth-Arc+QA arcs:
+- 2026-04-19: `_pc-test.mjs`, `_pc-diag.mjs`, `_a1-preflight.mjs`
+  (pre-A1 cleanup diagnostics).
+- C2/C3/C4 + D1 arcs: `_check-migrations-applied.mjs`,
+  `_check-leftat-exists.mjs`, `_test-create-with-id.mjs`, etc.
+  (recon-discipline probes).
+- 2026-05-08 (Auth Arc Group A): `_a-remediation.ts` (DRY-RUN
+  stuck-account remediation; deleted post-DRY-RUN per Sub-Step F).
+- 2026-05-08 (`.env.local` rotation incident at c155155):
+  `_rotate-creds-incident.ts`, `_finalize-rotation.ts` (Supavisor
+  pooler rotation wall).
+- 2026-05-12 (Auth Arc Group C Step 7): probe scripts for SDK
+  response shape + Lane Dev flow_type confirmation; deleted
+  post-verify.
+- 2026-05-13 (Manual QA pack): `_qa-render-emails.ts`,
+  `_qa-screenshots.spec.ts`, `_qa-multi-tab.spec.ts`; deleted at
+  QA close.
+
+Pre-existing local convention at "Smoke prerequisite verification
+— programmatic preferred, manual fallback" sub-bullet (under
+Pre-edit composition discipline) mentions `scripts/_*.ts` for
+programmatic smoke; this rule generalizes the convention across
+all throwaway script classes (smoke + diagnostic + remediation +
+capture + probe).
+
+`.gitignore` enforcement (recommended additions; added at this
+commit's SHA):
+```
+scripts/_*.ts
+scripts/_*.mjs
+e2e/_*.spec.ts
+```
+
+Rule established 2026-05-13 (Discipline Canon Review at this
+commit's SHA) after 6+ arc-spanning instances confirmed the
+pattern is load-bearing for Lane's recon-and-verification
+discipline. Codification formalizes both the naming convention
+(`_-prefix`) and the gitignore enforcement (defense-in-depth
+against accidental staging).
 
 ## Stop-point discipline
 - Claude Code prompts include explicit STOP points between steps.

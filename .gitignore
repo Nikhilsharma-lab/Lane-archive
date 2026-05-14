@@ -36,3 +36,10 @@ Misc/
 
 # QA pack — programmatic verification artifacts (Q-F1-1+Q-F2-1 lock relaxation)
 qa-pack/
+
+# Throwaway session-scope scripts — diagnostic, probe, capture, smoke,
+# one-shot remediation. Enforces the canon Throwaway script file hygiene
+# rule's gitignore-defense-in-depth requirement.
+scripts/_*.ts
+scripts/_*.mjs
+e2e/_*.spec.ts
