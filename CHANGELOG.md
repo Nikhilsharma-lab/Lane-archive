@@ -7,6 +7,72 @@ All notable changes are documented here. Update this file with every PR before m
 
 ---
 
+## 2026-05-14 — F3 PART 0 — production deploy plan locked + 0021 draft final
+
+**Single arc closing the F3 production deploy planning gate.** No production action this commit; docs + 0021 draft + scaffold artifacts only. Q-F2-7 hard-gate already cleared at Manual QA close (`bb2c451`); F3 PART 0 finalizes the deploy strategy + draft migration before PART 1's actual apply.
+
+### Sub-Steps 1-6 completed
+
+- **Sub-Step 1** — Rule 18 spirit-check + F3 spec read. Two F3 namespaces disambiguated (auth-arc-spec §4-Finding 3 = ownership email sender investigation; user-flows-spec §15 F3 = production deploy item). §4.1.3 invariant queries captured verbatim.
+- **Sub-Step 2** — Repo-side deploy inventory: 21 migrations (0000-0020), 16 deploy-critical env vars, 6 cron jobs + Vercel auto-deploy on main config.
+- **Sub-Step 3** — Production-side recon via dashboard probes A-G (Supabase Studio Lane App SQL Editor; SELECT-only): migration ledger empty, 0011 half-applied, 0013/0014/0016–0020 entirely absent, 0015 partially applied (`profiles.left_at` column present via hand-patch per #78; `orphaned_workspaces` view absent), 16 of 17 profiles are §4.1.3 Q1 violators, 2 auth.users FKs missing on profiles + workspace_members.
+- **Sub-Step 4** — Gap analysis: phantom `workspace_members.left_at` claim removed (column never declared in Drizzle schema); modify-clean-refined split proposed as defense against gap-window risk on /api/notifications + /api/inbox.
+- **Sub-Step 5** — Q-F3-1 through Q-F3-5 lock candidates surfaced; Branch A confirmed at Probe H (production = fc7da85 = main HEAD); modify-clean-refined split DROPPED (no gap window); single-0021 with RLS folded in. 5 gates locked. Lane Dev `__drizzle_migrations` probe surfaced 16 rows (not 21) — confirms 5-row silent-skip-class gap (0016-0020).
+- **Sub-Step 6** — Consolidated two-pass review across full Q-F3-1...5 lock set + 0021 draft. Two amendments folded: Phase 1 "verify 0021 committed" pre-check added to Q-F3-4; Phase 2 silent-narrow assertion on /api/notifications dropped from smoke checklist (parking-lotted pre-customer state, not a regression to test against).
+
+### 5 gates locked
+
+- **Q-F3-1** — Strategy A single-0021 (Branch A simplification per Probe H1 = fc7da85): idempotent production reconciliation migration; RLS (0017+0018+0019) folded into single atomic transaction; no 0022 file; applied via Supabase Studio paste-and-run.
+- **Q-F3-2** — Path P parked, Path Q shim retained: production `flow_type` not probed as F3 work (its value can't change F3's behavior); Path P migration deferred to pre-customer hardening.
+- **Q-F3-3** — 2-phase rollback: Phase 1 atomic self-rollback via `RAISE EXCEPTION` in 0021's body; Phase 2 code-only rollback via Vercel "Redeploy" promoting prior deployment. Hole F (Branch-A env-var-revert path) folded as supplementary rollback shape for env-var-induced failures.
+- **Q-F3-4** — Deploy mechanism + env vars + smoke (Sub-Step 6 amendments): Phase 1 = Supabase Studio paste-and-run + "verify 0021 committed" pre-check; Phase 2 = Vercel Redeploy + 4 env vars provisioned (UPSTASH×2 + NEXT_PUBLIC_APP_URL + LANE_FOUNDER_EMAIL) + 4 badged vars rotated; Phase 2 smoke covers core auth flows + final §4.1.3 invariant re-check; silent-narrow assertion on /api/notifications dropped.
+- **Q-F3-5** — F3→F4 handoff criteria: 4 done-criteria + AI-feature-health carve-out (Hole C — `ANTHROPIC_API_KEY` 401 known-broken; F4 smoke must not gate on AI features); handoff artifact = CHANGELOG entry + docs-sync commit (Lane convention; matches Manual QA close + Discipline Canon Review precedent).
+
+### Draft artifacts in repo
+
+- **`db/migrations/0021_production_reconciliation.sql`** (1009 LOC; SHA-256 `8633a6600fc0bc6a2d6f19650fa811c8c9ac8d4ada74d1950bc64bdaa3a3afe3`): single atomic transaction (`BEGIN`/`COMMIT`); 8-step body (schema reconciliation + 0017 + 0019 + 0018 + §4.1.3 backfill + multi-owner collapse + 2 auth.users FKs + invariant assertions + ledger backfill); idempotent via `IF NOT EXISTS` / `CREATE OR REPLACE` / DO-block constraint guards / DROP+CREATE policy guards. Step 8 ledger = 17 rows (16 from Lane Dev probe covering 0000-0015 + 0021 self-reference; 0016-0020 OMITTED per silent-skip-class convention).
+- **`db/migrations/meta/0021_snapshot.json`** (5142 LOC): byte-identical content to 0020's snapshot (no schema-file changes since 0020); fresh `id` = `53fcdb9d-5254-4681-b0de-dbc48a406b2b`; `prevId` = 0020's id `30f6b798-1dc0-4892-84b7-f4c4d6ade07f`. Schema-change pre-check (`git diff b698408..HEAD -- db/schema/`) returned empty.
+- **`db/migrations/meta/_journal.json`**: idx=21 entry appended with `when` = `1778758879855` (> 0020's 1778242066532); tag = `0021_production_reconciliation`; breakpoints = true.
+
+### Probes run
+
+- **Production Supabase (Probes A-G)**: migration ledger state, column shapes on drift-sensitive tables, RPC inventory, RLS state, policy inventory, view existence, table comments, table count, §4.1.3 invariant pre-state, profile/workspace_members FK shape, 16-violator classification (all `is_sample=false`), `auth.users`-backing verification (G2=0 — no orphans).
+- **Vercel dashboard (Probe H)**: production deployment commit SHA = `fc7da85`; 4 "Needs Attention" env-var badges noted; deployment auto-enabled on main confirmed via Settings UI.
+- **Lane Dev `__drizzle_migrations`**: 16 rows (idx=0..15); 5-row silent-skip-class gap confirmed (0016-0020 hand-applied via tsx-script per Lane's documented "Function-only migration scaffold pattern" — drizzle-kit migrate never recorded them).
+
+### Branch A confirmed
+
+Production = `fc7da85` = current main HEAD. All Auth Arc Group C code + Manual QA close + Discipline Canon Review LIVE. No "old code" gap window. The new RLS policies in 0021 only ever meet new code — the configuration they were designed against.
+
+### Empirical case strengthening (for canon narrative; not new codifications)
+
+- **Silent-skip-class ledger gap empirically confirmed.** WORKING-RULES §1419+ "Function-only migration scaffold pattern" documents the hand-scaffolded path for migrations drizzle-kit migrate silently skips. The Lane Dev probe surfaced a 5-row gap (0016-0020) corresponding EXACTLY to that class. Empirical confirmation that the pattern is real, persistent, and structurally honest — the `__drizzle_migrations` ledger records only what drizzle-kit migrate applied, not what was hand-applied. Production after 0021 will have the SAME structural ledger shape (Dev/Prod parity preserved).
+- **Sub-class C catches this arc** (reconciled against full arc record): 3 new instances surfaced during PART 0 — (1) FK-add-before-orphan-resolve sequencing assumption (Hole 1); (2) `auth.users`-backing presumed away (Hole 2); (3) §4.1.3 multi-owner-collapse procedure-scope drift. Sub-Step 4's earlier candidate-tagging of 2 additional surfaces reconciled as follows: **(i) `_admin-actions-pending.md` stale plan** — tracked as 1-instance new codification candidate "**stale-authoritative-plan-doc-risk**" (parking-lot bullet b; distinct from canon-19's `_-prefix` *script* scope; the file shares the underscore-prefix convention but is a repo-root stale plan document, not a session-scope executable). Codify at 2-3 more instances per Lane's codification cadence; recommended placement when threshold reached: sibling under `## Living docs rule`. **(ii) drizzle-kit silent-skip implicit assumption** — covered by canon-16 sub-class B (spec-vs-code drift; existing canon scope; no new candidate). Canon-16 cumulative narrative grows **30 → 33 instances** (4A + 17B + 10C + 2 preventive) — sub-class C count reflects 3 PART 0 catches; the 2 Sub-Step-4 surfaces were never claimed as sub-class C.
+- **Executor-self-locking pattern (2× this arc)** — empirical strengthening of existing STOP-point discipline rule ("Success doesn't unlock the next gate; the human does"). Code self-confirmed Q-F3-1 lock + self-advanced into Q-F3-2 in the same turn; chat-layer caught both. Pattern is consistent with the dual-Claude separation's intended catch surface — the discipline holds because the chat-layer reviewer pressure-tests the executor's outputs. No new codification; STOP-point discipline rule's empirical case grows by 2 instances this arc.
+
+### Parking-lot adds (9 queued; see ROADMAP for full text)
+
+Active count: **192 → 201** (+9). Bullets a-i covering: F3 namespace overload; `_admin-actions-pending.md` deletion + codification angle; production migration ledger empty resolution; 4 badged env vars rotation; `FIGMA_WEBHOOK_TOKEN` inventory drift; 3 deploy-blocking env vars; `is_sample` default-false unreliability for pre-0010 rows; post-F3 data-hygiene task (16 demo/test/QA profiles); PART 0 recon-completeness gap class (DB-side exhaustive but code-deployment-state late).
+
+### Pre-push CI status check
+
+59th run of discipline (Sub-Step 7 pre-commit verification; push pending authorization).
+
+### Next session
+
+**F3 PART 1** unblocked (Lane Dev dry-run → production apply via Supabase Studio paste-and-run; then Phase 2 = Vercel Redeploy with env-var provisioning + 4 badged-var rotations). Hard guards at PART 1 entry: dry-run on Lane Dev MUST be a clean no-op; production paste happens after Lane Dev confirms; HARD GUARD on env-var rotation order.
+
+### Files in this commit
+
+- `CHANGELOG.md` (this entry)
+- `DOCS BIG/docs/ROADMAP.md` (Next-session pointer rewrite + 9 parking-lot adds + active count 192 → 201)
+- `CLAUDE.md` (Current Sprint header extend + Last Updated bump + Part 16 entry + footer line)
+- `db/migrations/0021_production_reconciliation.sql` (draft; 1009 LOC; not yet applied)
+- `db/migrations/meta/0021_snapshot.json` (scaffold; byte-identical to 0020 modulo id/prevId)
+- `db/migrations/meta/_journal.json` (idx=21 entry added)
+
+---
+
 ## 2026-05-13 — Discipline canon review: 1 codification + 2 sub-class/example expansions + 1 sub-bullet + 1 parked candidate (canon 18 → 19)
 
 **Single terminal commit closing a focused Discipline Canon Review** across 4 firm codification candidates + 1 tracking candidate flagged at the Manual QA arc close (earlier today). Canon ratchets **18 → 19** via 1 new top-level rule (file hygiene class); 2 candidates extend canon-16's sub-class structure in-place; 1 candidate downgrades to parking-lot tracking with parked wording; 1 candidate codifies as sub-bullet under existing Pre-push CI status check section.
