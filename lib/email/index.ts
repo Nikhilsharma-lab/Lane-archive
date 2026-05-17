@@ -26,7 +26,7 @@ if (
 
 const resend = process.env.RESEND_API_KEY ? new Resend(process.env.RESEND_API_KEY) : null;
 
-const FROM = process.env.EMAIL_FROM ?? "Lane <notifications@lane.app>";
+const FROM = process.env.EMAIL_FROM?.trim() || "Lane <notifications@send.uselane.app>";
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL ?? "https://lane.app";
 
 export { APP_URL };
@@ -117,6 +117,7 @@ export async function sendEmail({ to, subject, html, templateName }: SendEmailPa
     // succeeded in UI but Resend dashboard had zero entries because
     // EMAIL_FROM=Gmail was rejected at API ingress + this missing
     // destructure swallowed the rejection.
+    // 2026-05-17: durable fix landed at line 29 (?.trim() || ...) against the 2026-05-16 production-EMAIL_FROM whitespace + drift recurrence; Fix 2 (2026-05-05) only fixed .env.local.
     const { error } = await resend.emails.send({
       from: FROM,
       to,
