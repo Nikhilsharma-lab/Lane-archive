@@ -7,6 +7,39 @@ All notable changes are documented here. Update this file with every PR before m
 
 ---
 
+## 2026-05-17 — F3 PART 1 — production deploy + two production incidents remediated + multi-workspace decision
+
+### Incidents
+
+- **Production dashboard down — `DATABASE_URL` stale postgres password (28P01).** After migration 0021 was applied to Lane App, `app.uselane.app/dashboard` returned 500. Root cause: the deployed Drizzle connection (`DATABASE_URL`, transaction pooler :6543) failed `password authentication failed for user "postgres"` (28P01) — every query failed, pre-existing, NOT caused by 0021. Drizzle's truncated `Failed query:` wrapper masked the real `[cause]` for ~10 diagnostic turns; an initial RLS-recursion hypothesis was wrong and is recorded here as a misdiagnosis (lesson: get the actual `[cause]` before theorizing; exercise the running system as a user early). Resolution: reset the Lane App Supabase DB password (symbol-free to avoid URL-encoding re-failure), rebuilt both `DATABASE_URL` (:6543 transaction pooler) and `DIRECT_DATABASE_URL` (:5432 session), updated **both** in Vercel Production, redeployed with build-cache + ignore-build-step both unchecked (per Part 19). Dashboard recovered; diagnosis confirmed. Customer impact: zero (pre-customer).
+- **Founder signup emails silently dead — `EMAIL_FROM` Gmail sender + trailing newline (recurrence of 2026-05-05 Fix 2).** Signup notifications were never delivered. Root cause: Resend rejected with `403 — gmail.com domain is not verified`; production `EMAIL_FROM` was a personal `@gmail.com` sender address carrying a trailing newline, and `lib/email/index.ts` applied no `.trim()`. This is a **recurrence** of the 2026-05-05 F2 EXTENDED Fix 2 incident — that fix only corrected `.env.local`; production `EMAIL_FROM` was never remediated or verified. Same shape as the 28P01 incident: a config believed fixed locally, stale in production. Resolution: verified `send.uselane.app` as the Resend sending domain (subdomain isolates sending reputation from the live apex marketing site); set Vercel Production `EMAIL_FROM` to a verified-domain `notifications@send.uselane.app` sender (no trailing whitespace); redeployed; verified end-to-end via a fresh production signup (Resend delivered, mail received). Durable code fix landed (see Fixed). Customer impact: zero (pre-customer); functional impact: the founder signup-notification path — the Week-8 founder-outreach mechanism — was silently non-functional in production until this close.
+
+### Fixed
+
+- `lib/email/index.ts`: `EMAIL_FROM` read hardened — `process.env.EMAIL_FROM?.trim() || "Lane <notifications@send.uselane.app>"`. `??` → `||` is intentional so a whitespace-only value falls back rather than reaching Resend; durable fix for the recurring trailing-newline env-value class. Hardcoded fallback domain corrected `lane.app` → `send.uselane.app` (now a deliverable address). Provenance comment added at the existing F2 EXTENDED Fix 2 block.
+
+### Changed
+
+- Migration **0021** (`production_reconciliation`) applied to Lane App production; §4.1.3 invariant re-check q1/q2 violators = 0.
+- Phase 2 production env vars provisioned (UPSTASH×2, `NEXT_PUBLIC_APP_URL`, `LANE_FOUNDER_EMAIL`); rate limiter no longer fail-closed.
+- `workspace_members` RLS **DISABLED** in production as an incident workaround. Proper re-enable tracked as the RLS Architectural Cleanup Arc (#71-adjacent). Recorded, not silent.
+
+### Verified — F4 production smoke
+
+- All five F4 flows executed against production and functionally pass: signup (incl. founder-notification path), invite, accept, transfer ownership, leave. Sole-workspace post-leave routing characterized — functional (reaches a create-a-team path), not a loop/crash, not the P0 class; logged as a low-severity UX/copy finding (parking lot). **C3 and C4 confirmed shipped (2026-04-29) and F4-verified** — ROADMAP checklist flipped to `[x]` in this close (prior drift corrected).
+
+### Decided
+
+- **Architecture decision: Lane moves to multi-workspace-per-user (the Figma/Linear model) — role per membership.** The single-workspace invariant is currently convention-only: `workspace_members` composite PK with no `UNIQUE(user_id)`, and `profiles.org_id` is a single-column chokepoint that all app + RLS queries route through. Recorded as a defined architecture arc; pre-GTM by the hard parking-lot gate (no post-GTM trigger). Three convergent latent bugs (user-scoped `team_memberships` DELETE, `profiles.org_id` not rewritten on leave, `profiles.left_at` profile-global) documented in the parking lot.
+
+### Docs
+
+- F3 PART 1 close: ROADMAP F3 status + C3/C4 reconciliation + parking-lot adds + count reconciliation; CLAUDE.md Current Sprint + Part 19 incident note. `TODOS.md` + `parking lot.md` scratch surfaces consolidated into the ROADMAP `[2026-05-16]` Production Hardening bullet (never git-tracked; already removed — no `git rm` required).
+- **Open reconciliation, recorded not skipped:** Manual QA per Q-F2-7 (the F3-PART-0 hard-gate) was **not** executed before F3 PART 1; PART 1 proceeded under production-incident pressure. This deviation is carried forward — Manual QA is owed as a follow-up or a formally re-baselined gate, tracked in the parking lot.
+- Session spanned 2026-05-16 → 2026-05-17. Convention recorded: incident/arc label = 2026-05-16 (discovery); landing/commit date = 2026-05-17 (this close). All dated artifacts use the date true to the event they describe.
+
+---
+
 ## 2026-05-14 — F3 PART 0 — production deploy plan locked + 0021 draft final
 
 **Single arc closing the F3 production deploy planning gate.** No production action this commit; docs + 0021 draft + scaffold artifacts only. Q-F2-7 hard-gate already cleared at Manual QA close (`bb2c451`); F3 PART 0 finalizes the deploy strategy + draft migration before PART 1's actual apply.
