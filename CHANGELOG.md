@@ -7,6 +7,36 @@ All notable changes are documented here. Update this file with every PR before m
 
 ---
 
+## 2026-05-18 — Manual QA Q-F2-7 partial discharge — 7 findings logged
+
+### Verified
+
+- Manual QA executed against Lane App production per Q-F2-7 (Q-F1-3 hybrid scope). **PASS on**: 8-screen visual scan (/signup, /invite/[token], /settings/members, /settings/workspace, /settings/profile, /dashboard), multi-tab session sanity (sign-out propagates across tabs cleanly), invite email delivery + render, invite click-through from Gmail (URL-rewrite survived), ownership_transferred emails (both new-owner and old-owner), member_removed email delivery + render, forgot_password email delivery. signup_notification was already F4-verified. Per the user's reporting convention: anything not explicitly flagged below passed.
+
+### Findings — 7 new + 1 in-place strengthening
+
+- **BUG (P1) — Workspace role does not grant Project visibility.** Project sidebar reads strictly from `project_members` rows; a new workspace owner inherits zero Project memberships on transfer, and the same gap silently affects all workspace admins invited to workspaces with existing Projects. Surfaced via Test 3 transfer-ownership downstream check (qa2 received an empty sidebar after the role swap). F4's action-layer smoke did not cover this dimension — Q-F2-7 caught the gap as designed. Fix direction: visibility query becomes `role in (owner, admin) OR project_members row exists`; private-Project escape hatch deferred to multi-workspace arc (m). Pre-customer, MUST fix before customer #1.
+- **BUG** — `/active-requests` and `/commitments` return 404 against a valid Project context (Project existed; routes still 404).
+- **BUG** — Project archive lifecycle incomplete: (a) archived Projects continue to render in the sidebar instead of moving to an "Archived" section; (b) the icon shown next to an already-archived Project is still the "archive" icon (should be "unarchive" or just an "Archived" tag).
+- **BUG** — `/forgot-password` confirmation state still renders the email input + "Send reset email" CTA after submission. Legitimate logic is "resend if user didn't receive" — but the current implementation stacks the success message with the original form, reading as a duplicate/uncertain state. Fix: replace the field + primary CTA with the success message + a smaller "Didn't get it? Resend" link.
+- **nit (deliverability)** — `forgot_password` email lands in Gmail "Updates" tab instead of Primary. Likely `send.uselane.app` subdomain reputation not yet warmed, or missing/wrong transactional headers (`List-Unsubscribe`, `Precedence`). Pre-customer low severity; real before customer #1.
+- **finding (doc-vs-UI drift)** — UI labels these as "Projects"; internal vocabulary and data-model documentation refer to "team" (Drizzle alias `teams` over SQL `projects` table). Reconciliation owed — pick one and align docs to UI, or rename UI to match docs.
+- **finding (architecture, decision pending)** — Owner-vs-Admin UI simplification proposed by user during QA: collapse the visible role distinction so day-to-day UX presents all admin-powered users as "Admin," with Owner reduced to a subtle indicator (badge). Pushback delivered with reasons (billing accountability, workspace deletion, inheritance semantics, multi-workspace alignment with Figma/Linear which both maintain the distinction) — recommendation is to **keep the data model**, simplify only the UI presentation. User lock pending at next pre-GTM triage.
+- **In-place strengthening of parking-lot 2026-05-17 (n)** — post-removed routing matches post-leave routing. Sole-workspace user removed by admin lands on new-user Welcome ("Welcome, X. You're in.") instead of "you no longer belong to this workspace." (n) was scoped to the self-leave path; this QA empirically demonstrated the admin-remove path hits the same wrong screen via the same root cause (middleware no-WS fallback → `/onboarding`). Bug now confirmed as two paths (leave + remove), one fix surface.
+
+### Changed
+
+- Parking-lot (o) Manual QA Q-F2-7 deferred → **PARTIALLY DISCHARGED 2026-05-18.** Group C cron-driven emails (`auto_promoted_to_owner`, `weekly_digest`) remain pre-GTM owed; will close on natural fire (auto_promoted needs an orphaned workspace + 3am UTC fire; weekly_digest fires Friday 9am UTC).
+- 7 new parking-lot bullets [2026-05-18] (u–aa); count 212 → 219.
+- (n) strengthened in-place to two affected paths.
+- (m) multi-workspace arc annotated: the workspace-role-grants-Project-visibility fix (u) becomes simpler under the relation-table refactor where role-per-membership IS the access-control gate.
+
+### Docs
+
+- Per Q-F2-8: this small docs commit records QA execution. Group C closes separately on cron fire.
+
+---
+
 ## 2026-05-17 — F3 PART 1 — production deploy + two production incidents remediated + multi-workspace decision
 
 ### Incidents
