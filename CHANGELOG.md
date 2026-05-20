@@ -7,6 +7,35 @@ All notable changes are documented here. Update this file with every PR before m
 
 ---
 
+## 2026-05-18 — Dependabot #14 + adjacent ws CVE batch fix
+
+### Security
+
+- Resolves Dependabot alert #14 — `brace-expansion` GHSA-jxxr-4gwj-5jf2 (CVE-2026-45149), moderate severity, "large numeric range defeats documented max DoS protection". Vulnerable: >= 5.0.0 < 5.0.6; patched: 5.0.6. Transitive dev-only via two chains: `shadcn` → `ts-morph` → `@ts-morph/common` → `minimatch@10.2.5` → `brace-expansion@5.0.5`, and `eslint-config-next` → `@typescript-eslint/parser` → `@typescript-eslint/typescript-estree` → `minimatch@10.2.5` → `brace-expansion@5.0.5`. Zero runtime exposure (devDependencies only; exercised at `npm run dev|build|lint`). Bumped to 5.0.6 in both chains.
+- Bundles adjacent `ws` GHSA-58qx-3vcg-4xpx, moderate severity, "uninitialized memory disclosure". Flagged by `npm audit` but not (yet) a Dependabot alert. Transitively loaded via `@supabase/supabase-js` → `@supabase/realtime-js` → `ws@8.20.0`. `@supabase/supabase-js` IS a runtime Lane dependency, but Lane does not use Supabase Realtime — confirmed by `grep -rnE 'subscribe\(|channel\(|\.realtime\b|from\([^)]+\)\.on\('` against `app/`, `lib/`, `db/`: zero matches in executable code (4 matches exist only in gitignored `db/lane docs/docs/superpowers/` markdown specs). The disclosure vector requires an active websocket transport accepting frames, which Lane never instantiates. Patch bundled for hygiene. Bumped 8.20.0 → 8.20.1.
+
+### Changed
+
+- `package-lock.json` only; `npm audit fix` (no `--force`). 9+/9- balanced diff. No `package.json` change; no new direct dependencies; no overrides added beyond Lane's existing `glob` / `esbuild` / `postcss` overrides. Three packages bumped (the 2 named above + a deduped `minimatch` ancestor consolidation).
+
+### Verified
+
+- 231/231 unit tests pass post-fix (matches HEAD baseline; no new failures).
+- `npm audit --json` post-fix: 0 vulnerabilities remaining.
+- `npm run build` passes with `ENABLE_TEST_EMAIL_CAPTURE` cleared from environment. The pre-existing safety guard at `lib/email/index.ts` rejects the `NODE_ENV=production + ENABLE_TEST_EMAIL_CAPTURE=true` combination at module-load time, which is correct production behavior — local builds need the env var cleared to compile. Orthogonal to this fix; logged as a parking-lot finding.
+
+### Findings
+
+- **Local `npm run build` requires `ENABLE_TEST_EMAIL_CAPTURE` cleared** — pre-existing safety guard in `lib/email/index.ts` is correct production behavior but creates friction during local production-build verification. Fix candidates: (a) relax guard to runtime check rather than module-load (preserves deploy-time safety, allows local builds); (b) add a `build:local` npm script that auto-clears `ENABLE_TEST_EMAIL_CAPTURE` before invoking `next build`. Pre-GTM nuisance, not blocking.
+
+### Docs
+
+- Parking-lot: 2 new entries (ab, ac); count 219 → 221.
+- Resolves the "Dependabot #14 floating" gap flagged at the chore commit 8d6ccfe — Dependabot CVE now recorded in CHANGELOG `### Security` as canonical historical record (per Lane convention: closed-in-same-commit CVEs go to CHANGELOG, not parking lot).
+- Canon ratchet 19 → 20 candidate (stale-authoritative-plan-doc-risk, 4 empirical instances) recorded as parking-lot (ab); evaluation deferred to next discipline canon review session.
+
+---
+
 ## 2026-05-18 — Manual QA Q-F2-7 partial discharge — 7 findings logged
 
 ### Verified
