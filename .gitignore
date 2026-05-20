@@ -30,6 +30,9 @@ Misc/
 .vercel
 .env*.local
 .gstack/
+.agents/
+.claude/skills/
+skills-lock.json
 
 # TypeScript incremental build cache
 *.tsbuildinfo
@@ -43,3 +46,7 @@ qa-pack/
 scripts/_*.ts
 scripts/_*.mjs
 e2e/_*.spec.ts
+
+# Tool-install artifacts — CLAUDE.md is the single source of truth for Lane agent instructions
+.codex/
+AGENTS.md
