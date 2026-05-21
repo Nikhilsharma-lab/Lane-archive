@@ -7,6 +7,55 @@ All notable changes are documented here. Update this file with every PR before m
 
 ---
 
+## 2026-05-21 — Phase 1 triage Chunk 1 batch 1 close + counter drift reconciliation
+
+### Changed
+
+- **Counter drift reconciliation.** Inventory recon on 2026-05-19 found tracker claiming 221 active parking-lot bullets vs empirical count of 216 — drift of -5 accumulated across recent sessions where the tracker incremented but no bullet landed (or vice versa). Tracker reconciled in this commit. Batch 1 outcomes then applied: 4 DELETEs + 1 MERGE + 2 new bullets = net -3 active. Final: 221 (tracker claim) → 216 (drift reconciled) → 213 (post-batch).
+- **Phase 1 triage Chunk 1 batch 1 close.** 15 oldest aged parking-lot items (2026-04-14 → 2026-04-18) classified against the locked rubric with hard guardrails on DELETE. Distribution: 4 DELETE (with safety-net citations verified during 2026-05-19 spot-check pass) + 1 MERGE (#15 → (v)) + 1 annotate-in-place as canonical (#12 → RLS Audit Arc) + 2 POST-GTM-TRIGGER (annotated in place) + 4 BUILD-QUEUE Phase 3 (annotated in place) + 3 QUESTIONABLE (annotated in place with specific next-session probes).
+
+### Triage outcomes (15 items)
+
+- **DELETE (4):** Each with safety-net citation.
+  - #5 (2026-04-15 Claude Code shell env pollution) — substance at `package.json:79` (`dotenv-cli` devDep) + `package.json:14` (`script` entry). RESOLVED 2026-04-19.
+  - #6 (2026-04-15 separate Supabase dev/staging) — substance at `CLAUDE.md` Part 19 "Production deployment targets" (Lane Dev ap-southeast-1 + Lane App ap-southeast-2).
+  - #14 (2026-04-18 Dependabot vulnerabilities 04-18) — operational pattern documented in CHANGELOG `fix(deps)` commits `8c312ad` + `45202c9` + `33e9d61` spanning 04-18 → 05-18.
+  - #3 (2026-04-14 ANTHROPIC_API_KEY 401 in Vercel) — fundamentally resolved by 2026-05-21 rotation event (this file's earlier H2). Whatever the original 04-14 cause (stale env var value, scope mismatch, value typo), the full rotation reset all values fresh in both `.env.local` and Vercel with a clean redeploy.
+
+- **MERGE (1):** #15 (2026-04-18 `active-requests/page.tsx` 22-line placeholder spec) → folded into parking-lot **(v)** body (`/active-requests` + `/commitments` 404 bug from 2026-05-18 Manual QA). #15 was the spec for the fix (real query + CompactRequestRow + phase filter + empty state); (v) was the QA-confirmed symptom. Spec preserved in (v); #15 removed.
+
+- **Annotate-in-place as canonical (1):** #12 (2026-04-17 RLS Tier 1+2 migration of 17 routes from @/db to withUserDb/withUserSession) — retitled in place to be the canonical **RLS Audit Arc** parking-lot reference, classified as BUILD-QUEUE Phase 2 (architecture arc). Original spec preserved as the body. No bullet movement; intent-equivalent to the originally-proposed MERGE-into-RLS-Audit-Arc but executed as in-place rewrite since no clearly-citable existing target bullet existed.
+
+- **POST-GTM-TRIGGER (2):** explicit triggers preserved in body; bullets annotated in-place.
+  - #2 (LLM→pgvector duplicate detection) — trigger: Request DB hits ~500 rows OR triage latency/cost noticeable.
+  - #9 (Reflections feature post-v1) — triggers: 3+ beta users requesting / AI features meaningfully better with reflections / PMF moment.
+
+- **BUILD-QUEUE Phase 3 (4):** classified in-place; actual implementation owed in Phase 3 of the broader parking-lot plan.
+  - #1 (sidebar New Request shortcut, ~40 min UI), #8 (AI error UI, 2-3h, 9 components), #10 (analytics pass, 3-4h, trigger met), #11 (stale STAGES array, 15-30 min tech-debt).
+
+- **QUESTIONABLE (3):** annotated in-place with specific next-session probes.
+  - #4 (DB connection pool exhaustion) — probe: grep prod Vercel logs for `MaxClientsInSessionMode` + verify `db/client.ts` pool config + reconcile against F4 smoke clean state.
+  - #7 (Phase 3 test data cleanup) — probe: 2-min SQL probe in Supabase Studio for rows where `title LIKE 'Phase 3 test%'` in prod; original DELETE citation chain (CHANGELOG F4 ### Verified) didn't actually verify on 2026-05-19 inspection.
+  - #13 (stageEnum / requestStages state) — REWRITE owed: original framing is empirically stale (`requestStages` is LIVE CODE per 2026-05-19 recon: 4 INSERT + 4 SELECT sites in advance-phase + radar + enriched-view). Probes: `SELECT enum_range(NULL::stage)` + grep advance-phase route for actual values written. Resolution path: DELETE-with-citation to commit #48 if aligned, OR escalate to higher-severity bug if misaligned.
+
+### Added (parking-lot)
+
+- **(ad) Vercel skip-deploy rule** — empty/docs-only commits cancel at 1-4s in this project; bypass via non-markdown file touch (`8f51961` touched `next.config.js`). Triage decision owed pre-GTM.
+- **(ae) Agent recon scope-creep discipline note** — captured from 2026-05-19 incident (2nd empirical instance). Recon scope cannot expand beyond authorized paths on retry; escalate to user instead. Per high-bar codification stance: NOT codifying — Part 19 secret rules already cover the prohibition; this bullet is for relay-level enforcement during recon composition.
+
+### Methodology
+
+- Phase 1 triage **rubric is locked** with hard guardrails on DELETE: mandatory safety-net citation, class-level decisions, user review of DELETE pile before commit, default-to-keep on ambiguity, QUESTIONABLE procedural pause for borderline calls. Full rubric preserved in session transcript. NOT codified to WORKING-RULES per high-bar codification stance. Future triage batches apply same rubric.
+
+### Docs
+
+- `DOCS BIG/docs/ROADMAP.md`: 4 hard-deletes (#3, #5, #6, #14), 1 MERGE (#15 → (v)), 1 in-place rewrite (#12 → RLS Audit Arc canonical), 9 in-place annotations (#1, #2, #4, #7, #8, #9, #10, #11, #13), 2 new bullets (ad, ae), counter tracker line 221 → 213.
+- `CLAUDE.md` Current Sprint updated.
+
+Discipline canon stays at 19. 83 aged-active bullets remain after this batch (98 aged - 15 processed); next session opens with the next batch from the [2026-04-19] → [2026-04-30] range.
+
+---
+
 ## 2026-05-21 — ANTHROPIC_API_KEY rotation + secret-exposure incident (2nd instance)
 
 ### Security
