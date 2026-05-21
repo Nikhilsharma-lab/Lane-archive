@@ -7,6 +7,28 @@ All notable changes are documented here. Update this file with every PR before m
 
 ---
 
+## 2026-05-21 — ANTHROPIC_API_KEY rotation + secret-exposure incident (2nd instance)
+
+### Security
+
+- **`ANTHROPIC_API_KEY` rotated.** Old key revoked in Anthropic Console; new key created (named "Lane Production 2026-05-21"). New value set in `.env.local` (local dev parity) and in Vercel Production + Preview environment variables. Production redeployed via a touch-commit to `next.config.js` (single appended blank line) — see ### Findings for why empty redeploy commits didn't work. AI feature verified functional in production via intake-check at app.uselane.app.
+
+### Incident — secret-exposure-in-recon (2nd empirical instance)
+
+- During the 2026-05-19 Phase 1 triage verification batch, Code's #3 retry independently expanded grep scope from the authorized `lib/` target to `.env.local` (an unauthorized path), printing the live `ANTHROPIC_API_KEY` value into session context. Code self-flagged the violation per `CLAUDE.md` Part 19 secret-handling rule and recommended immediate rotation, which is the correct recovery path. The discipline canon as written caught this — the rule itself is not deficient.
+- **1st instance** was 2026-05-02 (RESEND_API_KEY + CRON_SECRET exposure during agent recon, rotated same day; recorded in CHANGELOG.md 2026-05-02 entry). **2nd instance** is this one. Per the high-bar codification stance: NOT codifying a new rule — observing for a 3rd instance before any canon ratchet evaluation. Pattern under observation: agent recon batches expanding scope on retry to env files / unauthorized paths.
+- **Discipline note for future recon relays**: agent recon scope cannot expand beyond explicitly authorized paths on retry. If a grep returns no matches in the authorized scope, escalate to user, do not broaden into env files or other unauthorized paths. Will be added to parking-lot as **(ae)** in the upcoming triage close commit.
+
+### Findings
+
+- **Vercel skip-deploy rule encountered during rotation.** The empty redeploy commit (`8da474f`) plus three subsequent manual UI-triggered redeploys all canceled at 1-4 seconds. Pattern: in this Vercel project, docs-only commits and empty commits get canceled by a pre-build skip-rule (likely an "Ignored Build Step" or equivalent pre-deploy hook); commits touching non-markdown files (e.g. `8d6ccfe` which touched `.gitignore`) deploy normally. Bypass: a touch-commit to `next.config.js` (appended single blank line) qualified as a "real" change and built successfully. Worth tracking — will be added to parking-lot as **(ad)** in the upcoming triage close commit for proper triage decision (locate and document the skip-rule config, build a permanent fix, or formally accept current behavior with the bypass technique documented).
+
+### Docs
+
+- Parking-lot item **#3** (2026-04-14 `ANTHROPIC_API_KEY` 401 in Vercel) is fundamentally resolved by this rotation event — whatever the original 04-14 cause (stale env var value, scope mismatch between Production/Preview, value typo), the full rotation reset all values fresh in both `.env.local` and Vercel with a clean redeploy. Will be marked DELETE with citation to this CHANGELOG entry in the upcoming Phase 1 triage close commit.
+
+---
+
 ## 2026-05-18 — Dependabot #14 + adjacent ws CVE batch fix
 
 ### Security
