@@ -7,6 +7,51 @@ All notable changes are documented here. Update this file with every PR before m
 
 ---
 
+## 2026-05-21 — Phase 1 triage Chunk 1 batch 2 close
+
+### Changed
+
+- **Phase 1 triage Chunk 1 batch 2 close.** 15 next-oldest aged parking-lot items (all single-day 2026-04-19 cluster from pre-A1 cleanup session) classified against the locked rubric. Distribution: 5 DELETE + 7 POST-GTM-TRIGGER + 3 BUILD-QUEUE Phase 3. Zero MERGEs, zero QUESTIONABLEs. Heavy POST-GTM-TRIGGER skew (47%) reflects nature of pre-A1 cleanup findings — operational watch-outs with explicit triggers, not pre-customer bugs.
+- **Counter tracker:** 213 → **208** (net -5 from 5 DELETEs; no MERGEs or new bullets this batch).
+- **Methodology pivot at session-end:** Phase 1 formal triage phase dropped in favor of triage-as-you-go interstitial approach. Real work (BUILD queue, P1 bug fixes from QA, architecture arcs) prioritized over backlog cleanup. Locked rubric + hard guardrails preserved for when triage does happen in smaller contextual doses. See Methodology section.
+
+### Triage outcomes (15 items)
+
+- **DELETE (5):** Each with safety-net citation verified during 2026-05-21 spot-check pass.
+  - #7 (2026-04-19 mid-session reconciliation with remote; 5 PRs from collaborator + migration renumbering narrative) — empirical case at `CHANGELOG.md` 2026-04-19 entry "Security cluster + Week 7.5 P0 blocker" which documents all 5 PRs (#36, #40, #44, #46, #48). Citation refined during verification from initially-proposed WORKING-RULES.md target (rule not canonically codified there under fetch-before-commit terms). Lesson is operationally absorbed in Lane practice; not separately codified per high-bar stance (1 documented instance).
+  - #8 (2026-04-19 mid-session STOP-gate ambiguity) — citation at `DOCS BIG/docs/WORKING-RULES.md:1688, 1700, 1702` (STOP-gate methodology canonical, with the exact "then we decide" failure mode from this bullet's narrative explicitly called out at L1688 + L1700).
+  - #9 (2026-04-19 verify commit/PR/file references before writing) — empirical case at `CHANGELOG.md` 2026-04-19 entry; broader principle implicit in Lane's dual-Claude/Code workflow (Claude composes, Code verifies).
+  - #11 (2026-04-19 lane dev Supabase project empty; strikethrough-resolved title-format) — citation at commit `4ea1b4b` + `DOCS BIG/docs/lane-dev-bootstrap.md` (full bootstrap procedure, both verified present and substantive).
+  - #13 (2026-04-19 Claude.ai push back harder on stop-decision reversal) — corollary of #8's STOP-gate methodology; absorbed into citation `WORKING-RULES.md:1688, 1700, 1702`. Zero matches for "reversal" / "re-validate" language anywhere in authorized scope; corollary is operationally covered without separate codification.
+
+- **POST-GTM-TRIGGER (7):** Explicit triggers in bullet bodies; annotated in-place with `[TRIAGE 2026-05-21: POST-GTM-TRIGGER]` prefix.
+  - #2 Local DATABASE_URL malformed audit (trigger: before next `vercel env pull` + post-customer).
+  - #4 Transaction pooler :6543 auth rejection (three triggers: post-launch pool limit / Supabase support >48h / Vercel cold-start pressure).
+  - #6 Post-fix RLS audit on 19 `withUserSession` callers (trigger: any customer report of empty/wrong data in first month post-launch).
+  - #10 `_a1-preflight.mjs` throwaway pattern formalization (trigger: team with multiple contributors).
+  - #12 CI pg-tap PG16 vs prod PG17 (three triggers: postgresql-17-pgtap in apt / PG17 feature adoption / CI divergence).
+  - #14 Playwright Chromium binary install (trigger: first collaborator complaint about e2e setup / 2nd developer onboarding).
+  - #15 Formalize `dotenv-cli` wrapper pattern (trigger: team with multiple contributors).
+
+- **BUILD-QUEUE Phase 3 (3):** Pre-customer builds with explicit pre-GTM triggers; annotated in-place.
+  - #1 `NEXT_PUBLIC_APP_URL` stale check (~5-10 min verification, pre-customer hygiene).
+  - #3 Postgres-direct code path audit (1-2h, trigger "before first paying customer").
+  - #5 Production migration pipeline (4-6h, trigger "before first paying customer"; largest BUILD this batch).
+
+### Methodology
+
+- **Pivot at session-end: dropping formal Phase 1 triage phase.** The hard-guardrails rubric (mandatory safety-net citations, class-level decisions, spot-check verification, batch commits) is methodologically sound but pragmatically heavy for Lane's stage (pre-customer, 4 beta leads committed, P1 bugs known from QA). After ~5h spent on triage this session yielding 0 customer-facing fixes, going forward triage happens interstitially: quick contextual DELETEs when items come up adjacent to current work, sweep adjacent items when starting architecture arcs (e.g., multi-WS arc will sweep (u), (n) parts, (aa) at start), and one bulk-clear opportunity banked for the strikethrough-resolved class (~20 items, mechanical). Rubric + hard guardrails preserved for when triage does happen in smaller doses.
+- The **(ae) discipline (parking-lot 2026-05-21) worked correctly** during this batch's verification: Code's narrow grep on #7 returned zero matches in authorized scope and Code escalated rather than broadening into unauthorized paths — exactly the operational behavior the (ae) discipline was added to enforce. One citation refined as a result (#7 → CHANGELOG.md empirical case).
+
+### Docs
+
+- `DOCS BIG/docs/ROADMAP.md`: 5 hard-deletes (#7, #8, #9, #11, #13), 10 in-place annotations (#1, #2, #3, #4, #5, #6, #10, #12, #14, #15), counter tracker line 213 → 208.
+- `CLAUDE.md` Current Sprint updated.
+
+Discipline canon stays at 19. **68 aged-active bullets remain** after this batch; per the session-end methodology pivot, they wait for triage-as-you-go pickup during real work, not dedicated batches. Next immediate work: (u) PART 0 recon — workspace-role-doesn't-grant-Project-visibility P1 from 2026-05-18 Manual QA.
+
+---
+
 ## 2026-05-21 — Phase 1 triage Chunk 1 batch 1 close + counter drift reconciliation
 
 ### Changed
