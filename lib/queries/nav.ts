@@ -91,12 +91,39 @@ export async function getCurrentUserWorkspaceRole(
  * Get teams the user belongs to, with stream counts per team.
  * Uses a single GROUP BY query — no N+1.
  * Guests get an empty array (they have no team memberships).
+ *
+ * Privileged-role inheritance (parking-lot (u), 2026-05-21 P1 fix):
+ * Workspace owners + admins see ALL non-archived teams in their workspace,
+ * even teams where they have no explicit project_members row. Explicit
+ * project_members rows still win — a privileged user who has an explicit
+ * row on a team gets the explicit teamRole + isTeamAdmin (not synthesized).
+ * Members + guests are unchanged: only see teams with an explicit
+ * project_members row. Surfaced via Manual QA 2026-05-18 (post-ownership
+ * transfer, new owner saw empty sidebar despite full workspace control).
  */
 export async function getUserTeamsForSidebar(
   userId: string,
   workspaceId: string,
 ): Promise<TeamForSidebar[]> {
-  // Step 1: Get user's team memberships
+  // Step 1: Workspace role lookup — drives inherited-visibility branch.
+  // Owners + admins inherit visibility over all non-archived teams; members
+  // + guests use explicit-membership-only behavior (current behavior).
+  const [wsRoleRow] = await db
+    .select({ role: workspaceMembers.role })
+    .from(workspaceMembers)
+    .where(
+      and(
+        eq(workspaceMembers.userId, userId),
+        eq(workspaceMembers.workspaceId, workspaceId),
+      ),
+    )
+    .limit(1);
+  const isPrivileged =
+    wsRoleRow?.role === "owner" || wsRoleRow?.role === "admin";
+
+  // Step 2: Get user's explicit team memberships (unchanged).
+  // Explicit-wins precedence: privileged users with explicit project_members
+  // rows get the explicit teamRole + isTeamAdmin (not synthesized null/false).
   const memberships = await db
     .select({
       teamId: teamMemberships.teamId,
@@ -114,9 +141,54 @@ export async function getUserTeamsForSidebar(
       ),
     );
 
-  if (memberships.length === 0) return [];
+  // Step 3: Privileged-role inherited visibility (NEW).
+  // If owner/admin, fetch all non-archived teams in workspace; merge with
+  // explicit memberships using explicit-wins. Synthesized rows get
+  // teamRole: null + isTeamAdmin: false. Archived teams (archived_at IS
+  // NOT NULL) are excluded from inherited visibility; explicit memberships
+  // on archived teams still pass through Step 2 unchanged.
+  const explicitTeamIds = new Set(memberships.map((m) => m.teamId));
+  const inheritedRows: Array<{
+    teamId: string;
+    teamName: string;
+    teamSlug: string | null;
+    teamRole: TeamRole | null;
+    isTeamAdmin: boolean;
+  }> = [];
+  if (isPrivileged) {
+    const allActiveTeams = await db
+      .select({
+        teamId: teams.id,
+        teamName: teams.name,
+        teamSlug: teams.slug,
+      })
+      .from(teams)
+      .where(
+        and(
+          eq(teams.orgId, workspaceId),
+          isNull(teams.archivedAt),
+        ),
+      );
+    for (const t of allActiveTeams) {
+      if (!explicitTeamIds.has(t.teamId)) {
+        inheritedRows.push({
+          teamId: t.teamId,
+          teamName: t.teamName,
+          teamSlug: t.teamSlug,
+          teamRole: null,
+          isTeamAdmin: false,
+        });
+      }
+    }
+  }
 
-  const teamIds = memberships.map((m) => m.teamId);
+  // Combined list — explicit memberships first (preserves their relative
+  // ordering from Step 2), then inherited teams (in DB order from Step 3).
+  const combined = [...memberships, ...inheritedRows];
+
+  if (combined.length === 0) return [];
+
+  const teamIds = combined.map((m) => m.teamId);
 
   // Step 2: Count streams per team, grouped by phase, in one query
   const streamCountRows = await db
@@ -177,7 +249,7 @@ export async function getUserTeamsForSidebar(
     }
   }
 
-  return memberships.map((m) => ({
+  return combined.map((m) => ({
     id: m.teamId,
     name: m.teamName,
     slug: m.teamSlug,
