@@ -7,6 +7,16 @@ All notable changes are documented here. Update this file with every PR before m
 
 ---
 
+## 2026-05-22
+
+### Shipped
+- **(u) closed at `adfcab2`** — Workspace owner/admin inherit Project visibility in sidebar. P1 from 2026-05-18 Manual QA Q-F2-7 (ownership-transfer qa2 case + newly-invited admin case both showed empty Projects section despite full workspace role). Fix: `getUserTeamsForSidebar` in `lib/queries/nav.ts` short-circuits for `workspace_members.role IN ('owner','admin')`, fetching all non-archived workspace teams and merging with explicit `project_members` rows (explicit-wins precedence). Members and guests unchanged. Strategy: two queries + JS merge (LEFT JOIN rejected as conflating membership-vs-inheritance semantics). Privileged-role short-circuit fires only for owner/admin; non-privileged users pay zero extra DB cost. Tests: `test/nav-queries.test.ts` NEW — 9 cases (owner/admin/member/guest × explicit/inherited + archived filter + empty workspace + cross-workspace separation), 9/9 pass. 99/99 adjacent regression tests pass (nav-active-item, nav-order, rls-visibility, members-actions, request-permissions). Local smoke: Scenarios 1+2+4 PASS (3 ran); Scenario 3 deferred (mocked tests cover; non-privileged path unchanged). Phase A1 of locked 2026-05-21 build plan complete.
+
+### Parking-lot adds
+- **(af)** — Workspace owner blocked from inviting workspace admins via Members UI. Same workspace-role-override gap as (u) but different code path (invite permission gate uses `team_role` 'lead' logic, ignoring `workspace_members.role='owner'` override). Error: *"Leads can only invite designers, PMs, and developers..."* P1; sequenced into Phase A as A1.5 (next, before A2). Discovered during (u) smoke test Scenario 1 setup (User-A attempted to invite User-B as Admin and was blocked). Workaround used for smoke continuation: direct SQL bypass (`workspace_members` insert + `profiles.org_id` update). See ROADMAP.md parking-lot entry for full description.
+
+---
+
 ## 2026-05-21 — Phase 1 triage Chunk 1 batch 2 close
 
 ### Changed
