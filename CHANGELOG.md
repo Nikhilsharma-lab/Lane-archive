@@ -7,6 +7,16 @@ All notable changes are documented here. Update this file with every PR before m
 
 ---
 
+## 2026-05-25
+
+### Shipped
+- **(ag) closed at `90b52c1`** — Vercel ignored-build-step skip-rule rewritten from inline `git diff HEAD^ HEAD` to a shell script (`scripts/vercel-ignore.sh`, 29 lines, executable, mode 100755) that compares cumulative diff against `$VERCEL_GIT_PREVIOUS_SHA`. Pre-fix: 2 confirmed misfires (2026-05-21 ANTHROPIC_API_KEY rotation; 2026-05-22 (u)+(af) ships) where docs-only HEAD canceled deploys carrying real feature code in prior commits — each required a `next.config.js` touch-bypass to actually deploy. Post-fix: safe-default BUILD when `VERCEL_GIT_PREVIOUS_SHA` is unset/empty (per known Vercel reliability gap from 2026-04-29 community report) — never silent-skip a feature. Exclude list cleaned (explicit `DOCS BIG/docs/**` added; redundant `TODO*.md`+`deferred.md` dropped — both already matched by `*.md`). `vercel.json:8` swapped to `"ignoreCommand": "bash scripts/vercel-ignore.sh"`. Local smoke 4/4 effective PASS: Cases 1a (unset env) + 1b (empty-string env) + 3 (feature-in-diff) end-to-end PASS; Case 2 (docs-only SKIP path) verified by decomposed proof — `git diff --quiet ff46a63..19864d6 -- <excludes>` on a real docs-only range produced empty filtered diff + exit 0, script's if-then structure trivially takes the skipping branch. **Self-bootstrap:** the new script activates on its own deploy — Vercel reads vercel.json from HEAD which points to the new script also at HEAD; cumulative diff vs. last-deployed `814ed70` includes the script + vercel.json (neither excluded) → BUILD → (ag) fix deploys itself. **Production verification path:** next docs-only push after this should show `[vercel-ignore] no non-excluded changes since $X — skipping` in Vercel build logs. Phase A1.7 of locked 2026-05-21 build plan complete.
+
+### Parking-lot adds
+- **(ak)** — Revoke pending invite shows terse "Admin only" error to workspace owner. Discovered 2026-05-22 during (af) prod smoke (Settings → Members, click Revoke on a pending Admin invite as workspace owner). Two possible bug classes — needs PART 0 recon: (i) UX copy bug (terse error message lacks context) or (ii) **Permission bug** (sibling to (u)/(af)/(ai)/(ah) — revoke gate likely checks `profile.role` instead of `workspace_members.role`). Most likely (ii) given the day's pattern (3+ confirmed instances of this gap class on 2026-05-22). Likely chokepoint: `revokeInvite` in `app/actions/invites.ts`. P1 if (ii); P3 if (i). Sequence as Phase A1.6 if (ii) confirmed at PART 0. See ROADMAP.md parking-lot entry for full description.
+
+---
+
 ## 2026-05-22
 
 ### Shipped
