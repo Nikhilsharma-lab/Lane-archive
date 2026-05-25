@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { randomBytes } from "crypto";
 import { createClient } from "@/lib/supabase/server";
 import { db } from "@/db";
-import { invites, organizations, teams, auditLog } from "@/db/schema";
+import { invites, organizations, teams, auditLog, workspaceMembers } from "@/db/schema";
 import { eq, and, isNull } from "drizzle-orm";
 import { sendEmail, APP_URL } from "@/lib/email";
 import { inviteEmail } from "@/lib/email/templates";
@@ -70,16 +70,40 @@ export async function createInvite(formData: FormData) {
     const validRoles = ["pm", "designer", "developer", "lead", "admin"];
     if (!validRoles.includes(role)) return { error: "Invalid role" };
 
-    if (profile.role !== "lead" && profile.role !== "admin") {
-      return { error: "Only leads and admins can invite team members" };
-    }
+    // Structural-role short-circuit (parking-lot (af), 2026-05-22 P1 fix).
+    // Workspace owners + admins can invite at any role tier regardless of
+    // functional profile.role. Same workspace-role-override pattern as (u)'s
+    // sidebar fix at lib/queries/nav.ts. Pre-fix: User-A with
+    // workspace_members.role='owner' + profile.role='lead' was blocked from
+    // inviting role='admin' (functional-lead-tier restriction overrode
+    // structural-owner authority). Post-fix: workspace_members.role in
+    // ('owner','admin') short-circuits the functional-role gates entirely;
+    // members + guests preserve current behavior (full functional-role checks).
+    const [wsMembership] = await db
+      .select({ role: workspaceMembers.role })
+      .from(workspaceMembers)
+      .where(
+        and(
+          eq(workspaceMembers.workspaceId, profile.orgId),
+          eq(workspaceMembers.userId, profile.id),
+        ),
+      )
+      .limit(1);
+    const isWorkspacePrivileged =
+      wsMembership?.role === "owner" || wsMembership?.role === "admin";
 
-    const privilegedRoles = ["lead", "admin"];
-    if (profile.role === "lead" && privilegedRoles.includes(role)) {
-      return {
-        error:
-          "Leads can only invite designers, PMs, and developers. Contact an admin to invite leads or admins.",
-      };
+    if (!isWorkspacePrivileged) {
+      if (profile.role !== "lead" && profile.role !== "admin") {
+        return { error: "Only leads and admins can invite team members" };
+      }
+
+      const privilegedRoles = ["lead", "admin"];
+      if (profile.role === "lead" && privilegedRoles.includes(role)) {
+        return {
+          error:
+            "Leads can only invite designers, PMs, and developers. Contact an admin to invite leads or admins.",
+        };
+      }
     }
 
     // Team payload validation (Lock #2 sub-question — 4 distinct error cases).

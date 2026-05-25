@@ -48,8 +48,26 @@ const {
   // Stable terminals — assertions hit these, mockResolvedValueOnce queues returns
   const mockWhere = vi.fn();
   const mockValues = vi.fn().mockResolvedValue(undefined);
-  // Chain wrappers reference stable terminals
-  const mockSelect = vi.fn(() => ({ from: vi.fn(() => ({ where: mockWhere })) }));
+  // Chain wrappers reference stable terminals.
+  // (af) 2026-05-22: createInvite's workspace_members lookup chains
+  // `.where().limit(1)`. The where wrapper now returns a thenable object
+  // that ALSO exposes `.limit()` — supporting both chain shapes:
+  //   - `.where()` directly awaited (existing tests; `mockWhere` queue)
+  //   - `.where().limit(N)` awaited (new ws_members lookup; same queue)
+  // Call count on `mockWhere` still equals total `.where()` calls (every
+  // .where invocation calls mockWhere internally to pull next queued value).
+  const mockSelect = vi.fn(() => ({
+    from: vi.fn(() => ({
+      where: (...args: unknown[]) => {
+        const result = mockWhere(...args);
+        return {
+          limit: () => result,
+          then: (resolve: (v: unknown) => unknown, reject: (e: unknown) => unknown) =>
+            Promise.resolve(result).then(resolve, reject),
+        };
+      },
+    })),
+  }));
   const mockInsert = vi.fn(() => ({ values: mockValues }));
   return {
     mockWithAuthContext: vi.fn(),
@@ -113,6 +131,14 @@ vi.mock("@/db/schema", () => ({
   // success. Mock needs auditLog symbol so the import resolves; the chain
   // (mockInsert → mockValues → .catch) handles the actual call.
   auditLog: {},
+  // (af) 2026-05-22: createInvite's workspace_members lookup imports
+  // workspaceMembers from schema. Stub provides column refs for eq()
+  // (left arg must be defined; string sufficient — eq() doesn't validate).
+  workspaceMembers: {
+    workspaceId: "workspace_members.workspace_id_col",
+    userId: "workspace_members.user_id_col",
+    role: "workspace_members.role_col",
+  },
 }));
 
 import { createInvite, acceptInvite } from "@/app/actions/invites";
@@ -125,6 +151,13 @@ function makeFormData(fields: Record<string, string>): FormData {
 
 // Default profile/db ctx for createInvite tests. Each test mutates as needed
 // before calling the action — applied via mockWithAuthContext.mockImplementation.
+//
+// (af) 2026-05-22: STEP 2 added a workspace_members.role lookup as the FIRST
+// SELECT in createInvite (structural-role short-circuit). Each test that
+// reaches the ws_members lookup MUST explicitly queue its return at the
+// start of its mockWhere setup — `mockWhere.mockResolvedValueOnce([{role:
+// 'member'}])` for non-privileged (preserves pre-(af) test behavior), or
+// `[{role:'owner'}]`/`[{role:'admin'}]` to exercise the privileged short-circuit.
 function makeAuthCtx(overrides: Partial<{ role: string; orgId: string; id: string; fullName: string }> = {}) {
   return {
     user: { id: overrides.id ?? "user-1", email: "lead@x.com" },
@@ -140,6 +173,10 @@ function makeAuthCtx(overrides: Partial<{ role: string; orgId: string; id: strin
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // clearAllMocks doesn't clear mockResolvedValueOnce / mockReturnValueOnce
+  // queues. (af) tests revealed cross-test queue leakage. Explicit reset on
+  // mockWhere ensures each test starts with an empty once-queue.
+  mockWhere.mockReset();
   // Re-default mockValues since clearAllMocks wipes implementation
   mockValues.mockResolvedValue(undefined);
   // Silence console.error across all tests; Test 10 records + asserts on it
@@ -164,6 +201,9 @@ describe("createInvite() — branch coverage", () => {
   });
 
   it("Test 2: non-lead/admin caller → {error: 'Only leads...'}", async () => {
+    // (af) 2026-05-22: ws_members lookup is now first SELECT. 'member' role
+    // preserves non-privileged branch (existing functional-role gate fires).
+    mockWhere.mockResolvedValueOnce([{ role: "member" }]);
     mockWithAuthContext.mockImplementation(async (cb: any) =>
       cb(makeAuthCtx({ role: "designer" }))
     );
@@ -178,6 +218,7 @@ describe("createInvite() — branch coverage", () => {
   });
 
   it("Test 3: teamId without teamRole → {error: 'Team role required...'}", async () => {
+    mockWhere.mockResolvedValueOnce([{ role: "member" }]); // ws_members: non-privileged
     mockWithAuthContext.mockImplementation(async (cb: any) => cb(makeAuthCtx()));
 
     const result = await createInvite(makeFormData({
@@ -192,6 +233,7 @@ describe("createInvite() — branch coverage", () => {
   });
 
   it("Test 4: teamRole without teamId → {error: 'Team required...'}", async () => {
+    mockWhere.mockResolvedValueOnce([{ role: "member" }]); // ws_members: non-privileged
     mockWithAuthContext.mockImplementation(async (cb: any) => cb(makeAuthCtx()));
 
     const result = await createInvite(makeFormData({
@@ -206,6 +248,7 @@ describe("createInvite() — branch coverage", () => {
   });
 
   it("Test 5: invalid teamRole ('developer') → {error: 'Invalid team role'}", async () => {
+    mockWhere.mockResolvedValueOnce([{ role: "member" }]); // ws_members: non-privileged
     mockWithAuthContext.mockImplementation(async (cb: any) => cb(makeAuthCtx()));
 
     const result = await createInvite(makeFormData({
@@ -223,9 +266,11 @@ describe("createInvite() — branch coverage", () => {
     mockWithAuthContext.mockImplementation(async (cb: any) =>
       cb(makeAuthCtx({ role: "lead", orgId: "org-1", id: "user-1", fullName: "Lead User" }))
     );
-    // Pre-check finds an existing pending invite (returns 1 row).
+    // (af) ws_members lookup (non-privileged) + duplicate pending invite pre-check.
     // Action should short-circuit with friendly error before any INSERT.
-    mockWhere.mockResolvedValueOnce([{ id: "existing-pending-invite-id" }]);
+    mockWhere
+      .mockResolvedValueOnce([{ role: "member" }]) // ws_members: non-privileged
+      .mockResolvedValueOnce([{ id: "existing-pending-invite-id" }]); // pending pre-check finds dup
 
     const result = await createInvite(makeFormData({
       email: "alice@x.com",
@@ -244,13 +289,16 @@ describe("createInvite() — branch coverage", () => {
     mockWithAuthContext.mockImplementation(async (cb: any) =>
       cb(makeAuthCtx({ role: "lead", orgId: "org-1", id: "user-1", fullName: "Lead User" }))
     );
-    // Two SELECTs run on workspace-only happy path (F2 Fix 3 added pre-check):
-    //   1. invites pre-check for duplicate pending invite (returns [] = no dup)
-    //   2. organizations name lookup
+    // (af) Three SELECTs run on workspace-only happy path:
+    //   1. ws_members lookup (non-privileged 'member' → functional check fires
+    //      but caller is 'lead' so passes both gates)
+    //   2. invites pre-check for duplicate pending invite (returns [] = no dup)
+    //   3. organizations name lookup
     // (No teamId → teams existence check skipped.)
     mockWhere
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([{ id: "org-1", name: "Acme" }]);
+      .mockResolvedValueOnce([{ role: "member" }]) // ws_members
+      .mockResolvedValueOnce([]) // invites pre-check (no dup)
+      .mockResolvedValueOnce([{ id: "org-1", name: "Acme" }]); // org lookup
 
     const result = await createInvite(makeFormData({
       email: "alice@x.com",
@@ -298,14 +346,17 @@ describe("createInvite() — branch coverage", () => {
     mockWithAuthContext.mockImplementation(async (cb: any) =>
       cb(makeAuthCtx({ role: "lead", orgId: "org-1", id: "user-1", fullName: "Lead User" }))
     );
-    // Three SELECTs run on team-scoped happy path (F2 Fix 3 added pre-check):
-    //   1. teams existence check
-    //   2. invites pre-check for duplicate pending invite (returns [] = no dup)
-    //   3. organizations name lookup
+    // (af) Four SELECTs run on team-scoped happy path:
+    //   1. ws_members lookup (non-privileged 'member' → functional check passes
+    //      because caller is 'lead' inviting 'designer')
+    //   2. teams existence check
+    //   3. invites pre-check for duplicate pending invite (returns [] = no dup)
+    //   4. organizations name lookup
     mockWhere
-      .mockResolvedValueOnce([{ id: "team-1" }])
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([{ id: "org-1", name: "Acme" }]);
+      .mockResolvedValueOnce([{ role: "member" }]) // ws_members
+      .mockResolvedValueOnce([{ id: "team-1" }]) // teams existence
+      .mockResolvedValueOnce([]) // invites pre-check
+      .mockResolvedValueOnce([{ id: "org-1", name: "Acme" }]); // org lookup
 
     const result = await createInvite(makeFormData({
       email: "alice@x.com",
@@ -319,8 +370,9 @@ describe("createInvite() — branch coverage", () => {
     const token = (result as { token: string }).token;
     expect(token).toMatch(/^[a-f0-9]{64}$/);
 
-    // 3 SELECTs fired (F2 Fix 3 pre-check added between teams + organizations)
-    expect(mockWhere).toHaveBeenCalledTimes(3);
+    // 4 SELECTs fired post-(af) fix: ws_members + teams existence + invites
+    // pre-check + organizations. (Pre-(af): 3 SELECTs — F2 Fix 3 pre-check.)
+    expect(mockWhere).toHaveBeenCalledTimes(4);
 
     // INSERT shape: team-scoped invite includes both columns
     const insertedRow = mockValues.mock.calls[0][0];
@@ -347,6 +399,121 @@ describe("createInvite() — branch coverage", () => {
         team_scoped: true,
       },
     });
+  });
+
+  // ─────────────────────────────────────────────────────────────────────
+  // (af) 2026-05-22 — workspace-role-override coverage
+  // ─────────────────────────────────────────────────────────────────────
+  // STEP 2 added a structural-role short-circuit: workspace_members.role
+  // IN ('owner','admin') bypasses the functional-role gates entirely.
+  // These 5 cases exercise the privileged-role branch + defensive guards.
+
+  it("Test (af)-1: ws_role='owner' + profile.role='lead' invites role='admin' → SUCCESS (User-A's bug case)", async () => {
+    // Pre-(af) this returned the "Leads can only invite designers..." error.
+    // Post-(af) the structural-role short-circuit lets the workspace owner
+    // through regardless of profile.role's functional-tier restrictions.
+    mockWithAuthContext.mockImplementation(async (cb: any) =>
+      cb(makeAuthCtx({ role: "lead", orgId: "org-1", id: "user-1", fullName: "Owner User" }))
+    );
+    // 3 SELECTs: ws_members ('owner' triggers short-circuit) + invites pre-check + org lookup
+    mockWhere
+      .mockResolvedValueOnce([{ role: "owner" }]) // ws_members: PRIVILEGED → skip functional check
+      .mockResolvedValueOnce([]) // invites pre-check (no dup)
+      .mockResolvedValueOnce([{ id: "org-1", name: "Acme" }]); // org lookup
+
+    const result = await createInvite(makeFormData({
+      email: "newadmin@x.com",
+      role: "admin",
+    }));
+
+    expect(result).toMatchObject({ success: true, token: expect.any(String) });
+    // INSERT shape: role='admin' makes it through
+    expect(mockInsert).toHaveBeenCalledTimes(2); // invite + audit
+    const insertedRow = mockValues.mock.calls[0][0];
+    expect(insertedRow).toMatchObject({
+      orgId: "org-1",
+      email: "newadmin@x.com",
+      role: "admin",
+      invitedBy: "user-1",
+    });
+  });
+
+  it("Test (af)-2: ws_role='admin' + profile.role='designer' invites role='admin' → SUCCESS", async () => {
+    // Structural admin with functional designer profile — pre-(af) blocked at
+    // both "Only leads and admins..." gate AND functional-tier gate.
+    mockWithAuthContext.mockImplementation(async (cb: any) =>
+      cb(makeAuthCtx({ role: "designer" }))
+    );
+    mockWhere
+      .mockResolvedValueOnce([{ role: "admin" }]) // ws_members: PRIVILEGED
+      .mockResolvedValueOnce([]) // invites pre-check
+      .mockResolvedValueOnce([{ id: "org-1", name: "Acme" }]); // org lookup
+
+    const result = await createInvite(makeFormData({
+      email: "newadmin@x.com",
+      role: "admin",
+    }));
+
+    expect(result).toMatchObject({ success: true, token: expect.any(String) });
+  });
+
+  it("Test (af)-3: ws_role='owner' + profile.role='lead' invites role='lead' → SUCCESS", async () => {
+    // Owner inviting a lead — pre-(af) blocked at functional-tier gate
+    // (lead can't invite lead). Post-(af) owner short-circuit allows it.
+    mockWithAuthContext.mockImplementation(async (cb: any) =>
+      cb(makeAuthCtx({ role: "lead" }))
+    );
+    mockWhere
+      .mockResolvedValueOnce([{ role: "owner" }]) // ws_members: PRIVILEGED
+      .mockResolvedValueOnce([]) // invites pre-check
+      .mockResolvedValueOnce([{ id: "org-1", name: "Acme" }]); // org lookup
+
+    const result = await createInvite(makeFormData({
+      email: "newlead@x.com",
+      role: "lead",
+    }));
+
+    expect(result).toMatchObject({ success: true, token: expect.any(String) });
+  });
+
+  it("Test (af)-4: ws_role='guest' + profile.role='lead' invites role='admin' → ERROR (guests not privileged)", async () => {
+    // Defensive: guest is not a privileged structural role even if functional
+    // role is lead/admin. Should fall through to functional-tier gate.
+    mockWithAuthContext.mockImplementation(async (cb: any) =>
+      cb(makeAuthCtx({ role: "lead" }))
+    );
+    // Only 1 SELECT — functional-tier gate fires after ws_members lookup returns guest.
+    mockWhere.mockResolvedValueOnce([{ role: "guest" }]); // ws_members: NOT privileged
+
+    const result = await createInvite(makeFormData({
+      email: "newadmin@x.com",
+      role: "admin",
+    }));
+
+    expect(result).toEqual({
+      error: "Leads can only invite designers, PMs, and developers. Contact an admin to invite leads or admins.",
+    });
+    expect(mockInsert).not.toHaveBeenCalled();
+  });
+
+  it("Test (af)-5: no workspace_members row + profile.role='lead' invites role='admin' → ERROR (defensive: fall through to functional check)", async () => {
+    // Defensive: empty workspace_members result (user not in workspace_members
+    // at all — drift case). wsMembership?.role is undefined → not privileged
+    // → falls through to functional-tier gate.
+    mockWithAuthContext.mockImplementation(async (cb: any) =>
+      cb(makeAuthCtx({ role: "lead" }))
+    );
+    mockWhere.mockResolvedValueOnce([]); // ws_members: empty array (no row) → undefined → not privileged
+
+    const result = await createInvite(makeFormData({
+      email: "newadmin@x.com",
+      role: "admin",
+    }));
+
+    expect(result).toEqual({
+      error: "Leads can only invite designers, PMs, and developers. Contact an admin to invite leads or admins.",
+    });
+    expect(mockInsert).not.toHaveBeenCalled();
   });
 });
 
