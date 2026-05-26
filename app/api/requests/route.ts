@@ -89,19 +89,35 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // --- Server-side intake gate enforcement ---
+    // --- Server-side intake gate enforcement (hard block, no escape) ---
+    // Per GTM v1 spec amendment 2026-05-26: both `solution_specific` AND
+    // `hybrid` classifications require admin approval via the override flow
+    // at app/actions/gate-override.ts. The user-facing /api/requests POST
+    // path does NOT accept these classifications under any circumstance —
+    // no justification escape, no soft block.
+    //
+    // For admin-approved bypasses, the request is materialized by
+    // approveGateOverride (which inserts into `requests` directly with
+    // gate_overridden_by/_reason/_at set), NOT by re-POSTing here.
+    //
+    // submitJustification is preserved in the body shape for backward
+    // compatibility with older clients but is no longer used as an escape.
+    // It is still persisted to intakeJustification below for audit reference.
+    //
     // Use only the server-computed classification. Client-provided AI fields
     // are persisted below for display, but NEVER used for gate decisions.
     const serverClassification = triageResult.classification;
     if (
-      (serverClassification === "solution_specific" || serverClassification === "hybrid") &&
-      (!submitJustification || !submitJustification.trim())
+      serverClassification === "solution_specific" ||
+      serverClassification === "hybrid"
     ) {
       return NextResponse.json(
         {
           error: "intake_gate_blocked",
           message:
-            "This request was classified as solution-specific. Reframe the problem or provide a justification.",
+            serverClassification === "solution_specific"
+              ? "This request reads as a solution, not a problem. Use the rewrite, edit the description, or request an admin override."
+              : "This request mixes a problem and a proposed solution. Use the rewrite, edit the description, or request an admin override.",
           classification: serverClassification,
         },
         { status: 400 }
