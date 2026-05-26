@@ -6,7 +6,13 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { finishOnboarding } from "@/app/actions/onboarding";
+import { FunctionalTagPicker } from "@/components/onboarding/functional-tag-picker";
 import type { OnboardingVariant } from "@/lib/onboarding/detect-persona";
+
+// Tag-picker is the final step for all variants. Use a high constant so it
+// doesn't collide with any variant's step indices and survives if variants
+// grow more screens in the future.
+const TAG_PICKER_STEP = 999;
 
 interface OnboardingFlowProps {
   variant: OnboardingVariant;
@@ -26,13 +32,46 @@ export function OnboardingFlow({
   const router = useRouter();
   const [step, setStep] = useState(0);
   const [isPending, startTransition] = useTransition();
+  // Preserves the post-onboarding destination across the tag-picker step.
+  // Each terminal path sets this before advancing to TAG_PICKER_STEP.
+  const [destination, setDestination] = useState<string>("/dashboard");
+
+  // Advance to the tag-picker step, remembering where to route after.
+  function goToTagPicker(dest: string) {
+    setDestination(dest);
+    setStep(TAG_PICKER_STEP);
+  }
 
   function handleFinishOnboarding() {
+    goToTagPicker("/dashboard");
+  }
+
+  // Called by FunctionalTagPicker.onComplete after tags are saved.
+  function finalizeOnboarding() {
     startTransition(async () => {
       await finishOnboarding();
-      router.push("/dashboard");
+      router.push(destination);
       router.refresh();
     });
+  }
+
+  // Tag-picker step — shared across all variants, rendered before any
+  // variant-specific switch so it short-circuits the per-variant logic.
+  if (step === TAG_PICKER_STEP) {
+    return (
+      <div className="space-y-6">
+        <div className="space-y-2 text-center">
+          <h2 className="text-xl font-semibold text-foreground">
+            One last thing — what do you do here?
+          </h2>
+          <p className="text-sm text-muted-foreground max-w-md mx-auto">
+            These tags shape what Lane shows you. You can change them anytime
+            from your profile settings.
+          </p>
+        </div>
+        <FunctionalTagPicker onComplete={finalizeOnboarding} />
+      </div>
+    );
   }
 
   // --- Design Head: 4 screens ---
@@ -179,13 +218,7 @@ export function OnboardingFlow({
                   <Button
                     variant="secondary"
                     size="default"
-                    onClick={() => {
-                      startTransition(async () => {
-                        await finishOnboarding();
-                        router.push("/dashboard");
-                        router.refresh();
-                      });
-                    }}
+                    onClick={() => goToTagPicker("/dashboard")}
                     disabled={isPending}
                   >
                     Skip sample
@@ -215,13 +248,7 @@ export function OnboardingFlow({
                 <div className="space-y-2">
                   <Button
                     size="lg"
-                    onClick={() => {
-                      startTransition(async () => {
-                        await finishOnboarding();
-                        router.push("/dashboard/requests");
-                        router.refresh();
-                      });
-                    }}
+                    onClick={() => goToTagPicker("/dashboard/requests")}
                     disabled={isPending}
                   >
                     Submit first request
@@ -346,13 +373,7 @@ export function OnboardingFlow({
             <div className="space-y-2">
               <Button
                 size="lg"
-                onClick={() => {
-                  startTransition(async () => {
-                    await finishOnboarding();
-                    router.push("/dashboard/requests");
-                    router.refresh();
-                  });
-                }}
+                onClick={() => goToTagPicker("/dashboard/requests")}
                 disabled={isPending}
               >
                 Submit your first request
