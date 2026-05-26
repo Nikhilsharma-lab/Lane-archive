@@ -19,7 +19,10 @@ export default defineConfig({
   // 'html' second so the full report is written to disk for CI artifact upload.
   reporter: [['list'], ['html']],
   use: {
-    baseURL: process.env.BASE_URL || 'http://localhost:3000',
+    // Port 3100 (not 3000) so Lane's e2e suite coexists with any other
+    // Next.js dev server (e.g., a portfolio site) that already binds 3000.
+    // CI doesn't have the conflict but uses the same port for consistency.
+    baseURL: process.env.BASE_URL || 'http://localhost:3100',
     trace: 'on-first-retry',
   },
   projects: [
@@ -29,8 +32,8 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: 'npm run dev',
-    url: 'http://localhost:3000',
+    command: 'PORT=3100 npm run dev',
+    url: 'http://localhost:3100',
     reuseExistingServer: !process.env.CI,
   },
 })
