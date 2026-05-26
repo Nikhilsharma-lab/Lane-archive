@@ -1,24 +1,11 @@
-import { notifications } from "@/db/schema";
+import { notifications, notificationTypeEnum } from "@/db/schema";
 import { assignments } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import type { UserDb } from "@/db/user";
 
-type NotificationType =
-  | "assigned"
-  | "unassigned"
-  | "comment"
-  | "mention"
-  | "stage_change"
-  | "signoff_requested"
-  | "signoff_submitted"
-  | "request_approved"
-  | "request_rejected"
-  | "figma_update"
-  | "idea_vote"
-  | "idea_approved"
-  | "nudge"
-  | "project_update"
-  | "weekly_digest";
+// Derived from the Postgres enum so adding values in the schema auto-propagates here.
+// Prevents tsc breakage when new notification_type values land in future migrations.
+export type NotificationType = (typeof notificationTypeEnum.enumValues)[number];
 
 interface NotificationParams {
   orgId: string;

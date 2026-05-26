@@ -1,0 +1,5 @@
+ALTER TABLE "requests" ADD CONSTRAINT "requests_gate_override_coherence_check" CHECK (("requests"."gate_overridden_by" IS NULL AND "requests"."gate_override_reason" IS NULL AND "requests"."gate_override_at" IS NULL)
+         OR ("requests"."gate_overridden_by" IS NOT NULL AND "requests"."gate_override_reason" IS NOT NULL AND "requests"."gate_override_at" IS NOT NULL));--> statement-breakpoint
+ALTER TABLE "gate_override_requests" ADD CONSTRAINT "gate_override_requests_classification_check" CHECK ("gate_override_requests"."ai_classification" IN ('problem_framed', 'solution_specific', 'hybrid'));--> statement-breakpoint
+ALTER TABLE "gate_override_requests" ADD CONSTRAINT "gate_override_requests_resolution_coherence_check" CHECK (("gate_override_requests"."resolved_at" IS NULL AND "gate_override_requests"."resolved_by" IS NULL AND "gate_override_requests"."resolution" IS NULL)
+           OR ("gate_override_requests"."resolved_at" IS NOT NULL AND "gate_override_requests"."resolved_by" IS NOT NULL AND "gate_override_requests"."resolution" IS NOT NULL));

@@ -12,28 +12,31 @@ import { requests } from "./requests";
 
 // Linear-style notification types
 export const notificationTypeEnum = pgEnum("notification_type", [
-  "assigned",
-  "unassigned",
-  "comment",
-  "mention",
-  "stage_change",
-  "signoff_requested",
-  "signoff_submitted",
-  "request_approved",
-  "request_rejected",
-  "figma_update",
-  "idea_vote",
-  "idea_approved",
-  "nudge",
-  "project_update",
-  "weekly_digest",
-  // GTM v1 additions
-  "request_assigned",
-  "go_live_approaching",
-  "impact_due_approaching",
-  "impact_overdue",
-  "override_requested",
-  "override_resolved",
+  "assigned",           // You were assigned to a request
+  "unassigned",         // You were removed from a request
+  "comment",            // Someone commented on a request you're subscribed to
+  "mention",            // Someone @mentioned you
+  "stage_change",       // Request moved to a new stage/phase
+  "signoff_requested",  // Your sign-off is needed (prove gate)
+  "signoff_submitted",  // Someone submitted a sign-off on your request
+  "request_approved",   // All sign-offs received, moving to dev
+  "request_rejected",   // Sign-off rejected, sent back
+  "figma_update",       // Figma file updated (especially post-handoff)
+  "idea_vote",          // Someone voted on your idea
+  "idea_approved",      // Your idea was approved and became a request
+  "nudge",              // AI nudge (private to designer)
+  "project_update",     // Project you're a member of has updates
+  "weekly_digest",      // Weekly AI digest landed (Fridays)
+  // GTM v1 — simplified lifecycle notifications. `request_assigned` is the
+  // GTM-era event fired by app/actions/lifecycle.ts:assignRequest (Phase 7).
+  // The pre-existing `assigned` is kept for older v2 design-stage assignment
+  // paths that remain dormant per DORMANT.md.
+  "request_assigned",       // Design Head assigned this request to you (GTM v1)
+  "go_live_approaching",    // Request's go_live_date is 1 or 3 days away
+  "impact_due_approaching", // Request's impact_due_date is 1 or 3 days away
+  "impact_overdue",         // Request's impact_due_date has passed without impactActual set
+  "override_requested",     // A PM requested admin override of the AI intake gate
+  "override_resolved",      // Your override request was approved or denied
 ]);
 
 export const notifications = pgTable("notifications", {

@@ -1,3 +1,9 @@
+-- Migration intentionally NOT wrapped in BEGIN/COMMIT.
+-- PostgreSQL forbids `ALTER TYPE ... ADD VALUE` from being combined with use
+-- of the new value inside the same transaction. drizzle-kit applies each
+-- `--> statement-breakpoint`-separated statement individually, providing
+-- per-statement atomicity without a wrapping transaction.
+
 ALTER TYPE "public"."notification_type" ADD VALUE 'request_assigned';--> statement-breakpoint
 ALTER TYPE "public"."notification_type" ADD VALUE 'go_live_approaching';--> statement-breakpoint
 ALTER TYPE "public"."notification_type" ADD VALUE 'impact_due_approaching';--> statement-breakpoint

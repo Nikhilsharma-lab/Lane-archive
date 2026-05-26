@@ -8,7 +8,9 @@ import {
   pgEnum,
   boolean,
   index,
+  check,
 } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 import { profiles, organizations } from "./users";
 import { projects } from "./projects";
 
@@ -165,6 +167,13 @@ export const requests = pgTable("requests", {
   requesterIdIdx: index("requests_requester_id_idx").on(table.requesterId),
   projectIdIdx: index("requests_project_id_idx").on(table.projectId),
   phaseIdx: index("requests_phase_idx").on(table.phase),
+  // I2: Prevent partial-resolution anti-pattern on gate-override metadata —
+  // the 3 columns must move together (all NULL = not overridden, all NOT NULL = overridden).
+  gateOverrideCoherenceCheck: check(
+    "requests_gate_override_coherence_check",
+    sql`(${table.gateOverriddenBy} IS NULL AND ${table.gateOverrideReason} IS NULL AND ${table.gateOverrideAt} IS NULL)
+         OR (${table.gateOverriddenBy} IS NOT NULL AND ${table.gateOverrideReason} IS NOT NULL AND ${table.gateOverrideAt} IS NOT NULL)`,
+  ),
 }));
 
 export const requestAiAnalysis = pgTable("request_ai_analysis", {

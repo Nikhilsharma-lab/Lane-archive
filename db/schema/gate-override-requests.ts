@@ -27,8 +27,22 @@ export const gateOverrideRequests = pgTable(
       "gate_override_requests_resolution_check",
       sql`${table.resolution} IS NULL OR ${table.resolution} IN ('approved', 'denied', 'withdrawn')`,
     ),
+    // I1: AI classification has a known finite domain — pin it at the DB level so
+    // bogus values can't slip in via raw SQL paths that bypass app-layer validation.
+    classificationCheck: check(
+      "gate_override_requests_classification_check",
+      sql`${table.aiClassification} IN ('problem_framed', 'solution_specific', 'hybrid')`,
+    ),
+    // I2: Prevent partial-resolution anti-pattern — the 3 resolution columns must be
+    // set as a coherent unit (all NULL = pending, all NOT NULL = resolved).
+    resolutionCoherenceCheck: check(
+      "gate_override_requests_resolution_coherence_check",
+      sql`(${table.resolvedAt} IS NULL AND ${table.resolvedBy} IS NULL AND ${table.resolution} IS NULL)
+           OR (${table.resolvedAt} IS NOT NULL AND ${table.resolvedBy} IS NOT NULL AND ${table.resolution} IS NOT NULL)`,
+    ),
   }),
 );
 
 export type GateOverrideRequest = typeof gateOverrideRequests.$inferSelect;
 export type NewGateOverrideRequest = typeof gateOverrideRequests.$inferInsert;
+export type GateClassification = "problem_framed" | "solution_specific" | "hybrid";

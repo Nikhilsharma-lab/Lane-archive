@@ -2,6 +2,19 @@ import { pgTable, uuid, text, timestamp, primaryKey, check } from "drizzle-orm/p
 import { sql } from "drizzle-orm";
 import { profiles, organizations } from "./users";
 
+/**
+ * Functional tags are orthogonal to `profiles.role` (defined in users.ts).
+ *
+ * - `profiles.role` is a single-valued legacy enum (pm | designer | developer | lead | admin)
+ *   used by 62 pre-existing call sites for permission gating and AI prompts.
+ * - `user_functional_tags.tag` is multi-valued (a user can hold both `design_head`
+ *   and `designer` simultaneously) and drives GTM v1 feature routing (who sees
+ *   the intake form, who can assign, who marks impact).
+ *
+ * The two systems coexist permanently per the GTM v1 spec
+ * (DOCS BIG/docs/superpowers/specs/2026-05-26-gtm-pm-intake-launch-design.md).
+ * Note `design_head` is a tag-only vocabulary value with no role-enum equivalent.
+ */
 export const userFunctionalTags = pgTable(
   "user_functional_tags",
   {
