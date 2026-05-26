@@ -11,6 +11,7 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { Badge } from "@/components/ui/badge";
 import { SectionLabel } from "@/components/ui/section-label";
 import { GateBlockPanel } from "./gate-block-panel";
+import { requestGateOverride } from "@/app/actions/gate-override";
 
 interface Props {
   onClose: () => void;
@@ -42,6 +43,7 @@ export function NewRequestForm({ onClose, projects }: Props) {
   const [showJustificationField, setShowJustificationField] = useState(false);
   const [goLiveDate, setGoLiveDate] = useState<string>("");
   const [impactDueDate, setImpactDueDate] = useState<string>("");
+  const [overrideSent, setOverrideSent] = useState(false);
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -343,9 +345,7 @@ export function NewRequestForm({ onClose, projects }: Props) {
           {/* Intake gate — solution_specific (hard-block per Phase 5) */}
           {showIntakeGate && preflight?.classification === "solution_specific" && (
             <GateBlockPanel
-              classification="solution_specific"
               aiExtractedProblem={preflight.reframedProblem ?? null}
-              originalDescription={description}
               onAcceptRewrite={() => {
                 if (preflight.reframedProblem) {
                   setDescription(preflight.reframedProblem);
@@ -365,9 +365,6 @@ export function NewRequestForm({ onClose, projects }: Props) {
                 el?.focus();
               }}
               onRequestOverride={async (reason) => {
-                const { requestGateOverride } = await import(
-                  "@/app/actions/gate-override"
-                );
                 const result = await requestGateOverride({
                   title:
                     (formRef.current?.elements.namedItem(
@@ -381,10 +378,15 @@ export function NewRequestForm({ onClose, projects }: Props) {
                 if ("error" in result) throw new Error(result.error);
                 setShowIntakeGate(false);
                 setPreflight(null);
-                // Show confirmation to the user.
-                alert("Override request sent. An admin will review.");
+                setOverrideSent(true);
               }}
             />
+          )}
+
+          {overrideSent && (
+            <Callout variant="success">
+              Override request sent. An admin will review it shortly.
+            </Callout>
           )}
 
           {/* Intake gate — hybrid panel */}

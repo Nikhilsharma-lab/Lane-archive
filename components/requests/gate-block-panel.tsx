@@ -5,23 +5,15 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 
-type Classification = "problem_framed" | "solution_specific" | "hybrid";
-
 interface Props {
-  classification: Classification;
   aiExtractedProblem: string | null;
-  originalDescription: string;
   onAcceptRewrite: () => void;
   onEdit: () => void;
   onRequestOverride: (reason: string) => Promise<void>;
 }
 
 export function GateBlockPanel({
-  // classification + originalDescription are part of the contract for Phase 6's
-  // override payload; the panel only reads aiExtractedProblem today.
-  classification: _classification,
   aiExtractedProblem,
-  originalDescription: _originalDescription,
   onAcceptRewrite,
   onEdit,
   onRequestOverride,
