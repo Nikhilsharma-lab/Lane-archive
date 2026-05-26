@@ -43,6 +43,8 @@
 | `test/sql/test_migration_0022.sql` | pgtap assertions for migration 0022 |
 | `e2e/gtm-intake-flow.spec.ts` | End-to-end smoke: PM creates → admin assigns → designer marks done → PM launches → PM marks impact |
 | `e2e/gtm-gate-override.spec.ts` | End-to-end smoke: solution_specific blocked → request override → admin approves → request submitted with pill |
+| `DORMANT.md` | Repo-root single source of truth for hidden/dormant features — what's there, why hidden, how to re-activate |
+| `test/dormant-imports.test.ts` | Silent-breakage canary: imports every dormant file to catch when shared deps change in ways that break the dormant code |
 
 ### Modified files
 
@@ -2753,6 +2755,185 @@ EOF
 
 ---
 
+## Phase 11.5 — Dormant-code discipline
+
+The design-stage components hidden in Phase 11 are **dormant, not dead**. They re-activate when the full product ships. Without explicit tracking, three failure modes occur over 3-6 months: silent breakage (a shared util changes and a dormant component fails compile but no one notices), accidental deletion (a future cleanup pass deletes them as "unused"), and knowledge loss (when you want to re-activate, you can't find them or remember their integration points).
+
+This phase ships three layers of discipline so dormant code stays discoverable and re-activatable.
+
+### Task 11.5.1: Create DORMANT.md at repo root
+
+**Files:**
+- Create: `DORMANT.md`
+
+- [ ] **Step 1: Write the dormant-code inventory**
+
+```markdown
+# Dormant Features
+
+This file inventories code that is **intentionally hidden but preserved** in the Lane repo. Dormant code is not dead code — it ships behind sidebar/route changes for a future release. DO NOT delete entries here without first reading their re-activation notes.
+
+**Rules:**
+- Every dormant file MUST appear in this inventory
+- Every dormant file MUST have a `@dormant` header comment pointing here
+- `test/dormant-imports.test.ts` imports every entry — if it breaks, that means a shared dependency changed and the dormant code needs touch-up before the next re-activation
+- Adding new dormant code: add an entry here + add the header + add to the import test, in the same commit
+
+---
+
+## Design stage UI (hidden 2026-05-26 in GTM v1 launch)
+
+**Why hidden:** GTM v1 ships the simplified PM intake loop. The full 5-stage design pipeline (Sense → Frame → Diverge → Converge → Prove) is the post-validation product surface and re-activates when the intake-gate thesis is validated (success criteria in `DOCS BIG/docs/superpowers/specs/2026-05-26-gtm-pm-intake-launch-design.md`).
+
+**Files preserved (do NOT delete):**
+
+| File | What it does | Re-wire when re-activating |
+|---|---|---|
+| `components/requests/design-phase-panel.tsx` | Top-level design phase orchestrator with stage tabs | Re-import in `components/shell/detail-dock.tsx` (replaces the `<LifecycleActions>` block when `phase === "design"`) |
+| `components/requests/sense-panel.tsx` | Stage 1 panel — sensing summary text editor + AI side panel | Imported by design-phase-panel.tsx |
+| `components/requests/frame-panel.tsx` | Stage 2 panel — design frame structured form | Imported by design-phase-panel.tsx |
+| `components/requests/converge-panel.tsx` | Stage 4 panel — refined design + decision log | Imported by design-phase-panel.tsx |
+| `components/requests/prove-gate.tsx` | Stage 5 — three sign-off cards (Designer / PM / Design Head) | Imported by design-phase-panel.tsx and `app/(dashboard)/dashboard/teams/[slug]/prove/page.tsx` |
+| `components/requests/prove-first-time-modal.tsx` | One-time modal explaining the Prove gate to new users | Imported by prove-gate.tsx |
+| `components/iterations/iteration-card.tsx` | Stage 3 — single iteration card (Figma link + rationale + comment thread) | Imported by the Diverge stage panel (which itself is dormant inside design-phase-panel.tsx) |
+
+**Route preserved but unlinked:**
+- `app/(dashboard)/dashboard/teams/[slug]/prove/page.tsx` — accessible by direct URL but no sidebar nav entry
+
+**Schema preserved (still written, never read by user-facing UI):**
+- `requests.designStage`, `requests.predesignStage`, `requests.kanbanState`, `requests.trackStage` enum columns and their `design_stage` / `kanban_state` enum types remain in the database. The GTM lifecycle writes through them; the dormant UI reads them. No migration is needed for re-activation.
+
+**Re-activation steps when shipping the full product:**
+1. Re-add sidebar nav items for Prove (and per-stage routes if those land): see git history of `components/shell/sidebar.tsx` around commit `<phase-11-commit-sha>`
+2. In `components/shell/detail-dock.tsx`, replace the `<LifecycleActions>` block for `phase === "design"` with `<DesignPhasePanel>` (see header comment in design-phase-panel.tsx for exact props)
+3. Re-enable any e2e tests skipped in Phase 11 (search for `// SKIPPED post-GTM design-stage UI removal`)
+4. Update CLAUDE.md GTM section to note the full pipeline is live again
+
+---
+
+(future dormant features get added below this line in the same format)
+```
+
+### Task 11.5.2: Add `@dormant` header comments to the 7 component files
+
+**Files:**
+- Modify (header only): `components/requests/design-phase-panel.tsx`, `components/requests/sense-panel.tsx`, `components/requests/frame-panel.tsx`, `components/requests/converge-panel.tsx`, `components/requests/prove-gate.tsx`, `components/requests/prove-first-time-modal.tsx`, `components/iterations/iteration-card.tsx`
+
+- [ ] **Step 1: Prepend this exact header to each of the 7 files**
+
+For each file, add at the very top (before existing imports):
+
+```typescript
+/**
+ * @dormant Hidden from main user flow as of GTM v1 launch (2026-05-26).
+ * @see DORMANT.md → "Design stage UI"
+ * @reactivation Re-wire imports listed in DORMANT.md when shipping the
+ * full design pipeline. Tested by test/dormant-imports.test.ts.
+ * DO NOT DELETE without reading DORMANT.md first.
+ */
+```
+
+- [ ] **Step 2: TypeScript check**
+
+Run: `npx tsc --noEmit`
+Expected: no errors (comments don't affect types).
+
+### Task 11.5.3: Create dormant-imports test
+
+**Files:**
+- Create: `test/dormant-imports.test.ts`
+
+- [ ] **Step 1: Write the test**
+
+```typescript
+/**
+ * Silent-breakage canary for dormant code.
+ *
+ * Imports every file listed in DORMANT.md. If a shared dependency
+ * changes (e.g., a util signature, a schema type) in a way that breaks
+ * a dormant component, this test fails immediately — instead of the
+ * breakage being discovered months later when re-activating the feature.
+ *
+ * When adding new dormant code:
+ *   1. Add the file to DORMANT.md
+ *   2. Add the @dormant header comment
+ *   3. Add a `await import(...)` line below
+ */
+
+import { describe, it, expect } from "vitest";
+
+describe("dormant code — silent breakage canary", () => {
+  it("design-phase-panel.tsx imports cleanly", async () => {
+    const mod = await import("@/components/requests/design-phase-panel");
+    expect(mod).toBeDefined();
+  });
+
+  it("sense-panel.tsx imports cleanly", async () => {
+    const mod = await import("@/components/requests/sense-panel");
+    expect(mod).toBeDefined();
+  });
+
+  it("frame-panel.tsx imports cleanly", async () => {
+    const mod = await import("@/components/requests/frame-panel");
+    expect(mod).toBeDefined();
+  });
+
+  it("converge-panel.tsx imports cleanly", async () => {
+    const mod = await import("@/components/requests/converge-panel");
+    expect(mod).toBeDefined();
+  });
+
+  it("prove-gate.tsx imports cleanly", async () => {
+    const mod = await import("@/components/requests/prove-gate");
+    expect(mod).toBeDefined();
+  });
+
+  it("prove-first-time-modal.tsx imports cleanly", async () => {
+    const mod = await import("@/components/requests/prove-first-time-modal");
+    expect(mod).toBeDefined();
+  });
+
+  it("iteration-card.tsx imports cleanly", async () => {
+    const mod = await import("@/components/iterations/iteration-card");
+    expect(mod).toBeDefined();
+  });
+});
+```
+
+- [ ] **Step 2: Run the test**
+
+Run: `npm test -- test/dormant-imports.test.ts`
+Expected: 7/7 pass.
+
+If any fail at this point: the file already had a broken dependency before Phase 11 even started. Fix or remove the offending import in the dormant file (without changing its behavior) and re-run.
+
+### Task 11.5.4: Commit Phase 11.5
+
+- [ ] **Step 1: Commit**
+
+```bash
+git add DORMANT.md test/dormant-imports.test.ts components/requests/design-phase-panel.tsx components/requests/sense-panel.tsx components/requests/frame-panel.tsx components/requests/converge-panel.tsx components/requests/prove-gate.tsx components/requests/prove-first-time-modal.tsx components/iterations/iteration-card.tsx
+git commit -m "$(cat <<'EOF'
+chore(dormant): tracking discipline for hidden design-stage code
+
+Three layers of insurance so dormant code stays discoverable + re-activatable:
+
+1. DORMANT.md at repo root — single inventory of every dormant file, why
+   hidden, exact re-wire steps when shipping the full product
+2. @dormant header comments on all 7 preserved component files pointing
+   to DORMANT.md
+3. test/dormant-imports.test.ts — silent-breakage canary that imports
+   every dormant file at CI time; fails immediately if a shared
+   dependency changes in a way that breaks the dormant code
+
+Future dormant features get added to DORMANT.md + a header + the test
+in the same commit. The canon is documented in DORMANT.md itself.
+EOF
+)"
+```
+
+---
+
 ## Phase 12 — End-to-end smoke tests
 
 ### Task 12.1: Write GTM intake-flow e2e
@@ -2896,7 +3077,7 @@ Expected: all tests pass (including the 2 new GTM specs and any tests preserved/
 - [ ] **Step 2: Run full unit suite**
 
 Run: `npm test`
-Expected: 245 existing + 6 functional-tags + 4 gate-override + 7 lifecycle + 6 impact-delay + 4 nudge-dates = ~272 unit tests pass.
+Expected: 245 existing + 6 functional-tags + 4 gate-override + 7 lifecycle + 6 impact-delay + 4 nudge-dates + 7 dormant-imports = ~279 unit tests pass.
 
 - [ ] **Step 3: Run pgtap suite**
 
@@ -2941,6 +3122,12 @@ Insert a new section documenting the GTM lifecycle state mapping (CREATED/ASSIGN
 - [ ] **Step 2: Add role-coexistence note to Part 19**
 
 In CLAUDE.md Part 19, add a note that `profiles.role` (legacy functional) coexists permanently with `user_functional_tags` (GTM-only) — they don't merge.
+
+- [ ] **Step 2b: Add DORMANT.md pointer to CLAUDE.md**
+
+In CLAUDE.md, near the top "Spec files — read these first" section, add a one-line pointer:
+
+> **`DORMANT.md`** — inventory of intentionally hidden but preserved features (design stages, prove gate, iteration cards). Read before touching any file under `components/requests/` or `components/iterations/` that you don't recognize from current UI flows.
 
 - [ ] **Step 3: Append CHANGELOG entry**
 
@@ -3012,6 +3199,7 @@ Mapping each spec section to its implementing phase(s):
 | Schema additions (3 new request columns) | Phase 1 |
 | Schema additions (gate-override columns + table) | Phase 1 |
 | Design-stage UI removal | Phase 11 |
+| Dormant-code tracking (DORMANT.md + headers + import canary) | Phase 11.5 |
 | In-app notifications (4 new types + cron) | Phase 1, 9 |
 | Impact delay counter | Phase 8, 10 |
 | Intake form date pickers | Phase 4 |
