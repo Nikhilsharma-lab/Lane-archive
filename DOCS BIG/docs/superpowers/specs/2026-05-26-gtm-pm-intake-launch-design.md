@@ -22,6 +22,7 @@ The full design pipeline (Sense/Frame/Diverge/Converge/Prove, prove gate, iterat
 - Refactoring existing role enums (additive only)
 - RLS policy cleanup
 - Parking lot triage (except deploy blockers and data hygiene)
+- Soft "submit anyway with justification" escape from the intake gate (removed — see AI intake gate section)
 
 ## User loop
 
@@ -150,7 +151,50 @@ Existing intake form gets two new fields:
 - **Go-live date** (date picker, optional but encouraged): "When do you expect this to ship?"
 - **Impact date** (date picker, optional): "When do you expect to have impact data?"
 
-The AI classification flow (problem_framed / solution_specific / hybrid) is preserved unchanged. This is Lane's core differentiator.
+### AI intake gate — mandatory, hard block + admin override
+
+AI classification runs on **every** request submission. There is no PM-side bypass. The current CLAUDE.md Part 2 spec is amended:
+
+- `problem_framed` → passes the gate, normal triage flow
+- `hybrid` → passes the gate after PM accepts/edits the AI-extracted problem statement (the solution portion gets logged separately as context)
+- `solution_specific` → **hard-blocked from submission**. PM sees the reframe prompt with the AI's extracted problem (if any) and three actions:
+  - **Accept AI rewrite** — replace the description with the AI's reframed version, submit
+  - **Edit and resubmit** — rewrite the description manually, AI re-runs on submit
+  - **Request admin override** — sends a workspace notification to admins; original description is preserved
+
+The original "Submit anyway with justification" option from CLAUDE.md Part 2 is **removed**. Justification escape valves erode in soft forcing functions; this product's thesis depends on the gate holding.
+
+**Admin override flow:**
+- Any workspace admin (workspace_members.role IN ('owner', 'admin')) can view pending override requests in a new sidebar section
+- Admin clicks "Approve override," writes a brief reason (required, free text), and the request is submitted with `gate_overridden_by` and `gate_override_reason` fields populated
+- The request card displays a visible "Admin override" pill so the workspace sees which requests bypassed the gate
+- Audit log entry: `request.gate_overridden` with actor_user_id, target request, reason
+- In single-user workspaces (PM is also the admin), the PM can self-approve — but the audit trail and visible pill still appear. This is by design; early users explicitly choose to bypass and we see it in the data.
+
+**Schema additions** (folded into the same migration as `go_live_date` etc):
+```sql
+ALTER TABLE requests
+  ADD COLUMN gate_overridden_by uuid REFERENCES profiles(id),
+  ADD COLUMN gate_override_reason text,
+  ADD COLUMN gate_override_at timestamptz;
+
+CREATE TABLE gate_override_requests (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  workspace_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  requester_user_id uuid NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  original_title text NOT NULL,
+  original_description text NOT NULL,
+  ai_extracted_problem text,
+  ai_classification text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  resolved_at timestamptz,
+  resolved_by uuid REFERENCES profiles(id),
+  resolution text CHECK (resolution IN ('approved', 'denied', 'withdrawn'))
+);
+```
+
+**Success metric for the thesis:**
+Override rate per workspace tracked in admin analytics. Target: <10% of submissions require override. >30% override rate signals the AI classifier is over-blocking OR PMs aren't internalizing problem-framing — both require reassessment of either the prompt or the product positioning.
 
 ## Deploy blockers (must do)
 
@@ -176,8 +220,10 @@ The AI classification flow (problem_framed / solution_specific / hybrid) is pres
 | Work item | Hours |
 |---|---|
 | `user_functional_tags` table + migration + tag picker in onboarding | 3-4 |
-| `go_live_date` + `impact_due_date` + `launched_at` schema additions | 1 |
+| `go_live_date` + `impact_due_date` + `launched_at` + gate-override schema additions | 1-2 |
 | Intake form: add date pickers, wire to new fields | 2 |
+| Hard-block gate UI (remove "submit anyway", add reframe flow + "request override") | 2-3 |
+| Admin override flow (sidebar section, approve/deny UI, audit log, visible pill) | 3-4 |
 | Simplified request lifecycle UI (assign panel, mark done, mark launched, mark impact) | 4-5 |
 | Impact delay counter (calculation + badge + PM profile display) | 2-3 |
 | In-app notification cron + UI bell/panel for date approaching/overdue | 4-5 |
@@ -185,9 +231,9 @@ The AI classification flow (problem_framed / solution_specific / hybrid) is pres
 | Sidebar simplification (remove design-stage nav items) | 1 |
 | Deploy blockers (UPSTASH env vars verify, data hygiene cleanup) | 1-2 |
 | Smoke testing end-to-end on Lane Dev | 2-3 |
-| **Total** | **22-29** |
+| **Total** | **27-37** |
 
-At 15h/week sustainable pace, plan for **4-5 weeks** to launch. Buffer included for the inevitable surprises in a 245-test codebase.
+At 15h/week sustainable pace, plan for **5-6 weeks** to launch. Buffer included for the inevitable surprises in a 245-test codebase.
 
 ## Pricing and beta strategy
 
@@ -202,6 +248,7 @@ The launch is successful if, within 4 weeks of being live:
 1. At least 3 workspaces have created 5+ real requests through the intake gate
 2. At least 1 PM has gone end-to-end (request → assign → done → launch → impact marked)
 3. At least 1 piece of qualitative feedback indicates the intake gate changed PM behavior (PMs noticing they wrote solution-specific requests and reframing)
+4. **Override rate stays under 30%** across active workspaces (above 30% signals the gate is over-blocking OR PMs aren't internalizing problem-framing — both require reassessment)
 
 Failure to hit these triggers a re-scope before adding more features. We don't ship Sense/Frame/Diverge/Converge/Prove until the intake gate has validated the core thesis.
 
@@ -214,6 +261,9 @@ Failure to hit these triggers a re-scope before adding more features. We don't s
 | Impact delay counter feels punitive to PMs | Make copy supportive ("Impact data is overdue") not punishing ("PM is X days late"); make it easy to extend `impact_due_date` |
 | Deploy blockers slip past launch | Verify all 4 deploy blockers as the first step of the implementation plan, not the last |
 | Production schema drift (issue #64) hits the new schema additions | Use `IF NOT EXISTS` patterns on ALTER TABLE; apply additive migrations via Supabase Studio after verifying production state |
+| AI false-positive blocks legitimate problem-framed requests, PM rage-quits | Admin override flow is the escape valve. Monitor override rate weekly; if false-positive complaints cluster, tune the classifier prompt before relaxing the gate. Position 3 → Position 2 downgrade is a 30-min code change if needed. |
+| Single-user workspaces self-approve their own overrides, eroding the audit trail's value | Visible "Admin override" pill on the request still appears. Override rate by workspace still tracked. Early-user behavior is observable even when they're bypassing themselves — that data is the point. |
+| Admin override request notifications get ignored, PM blocked indefinitely | Surface pending override requests prominently in admin's sidebar with badge count. If override request sits >24h unaddressed, send the admin an in-app reminder. Email escalation deferred to post-GTM. |
 
 ## Open questions
 
