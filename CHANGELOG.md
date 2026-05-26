@@ -9,6 +9,20 @@ All notable changes are documented here. Update this file with every PR before m
 
 ## 2026-05-26
 
+### Changed — Intake gate amendment: hybrid also requires admin approval
+
+Founder feedback during Phase 0 deploy-blocker walkthrough surfaced a gap: the original spec allowed `hybrid` classifications to submit after PM acknowledgment, while `solution_specific` was hard-blocked. Tightened to match: **both classifications now require admin approval** via the existing override flow. Three commits:
+
+- **`95abc4c`** (server): `/api/requests` POST now rejects any submission with classification `hybrid` OR `solution_specific` unconditionally. The previous `submitJustification` soft-escape is removed (field preserved in body shape for backward-compat, no longer functions). Different error messages per classification.
+- **`8760cfe`** (UI): GateBlockPanel gains `classification` prop with copy variants. Old hybrid soft-justification panel (~100 LOC) deleted from new-request-form.tsx. Single "Submit" button replaces the previous "Check quality" + "Submit & triage" pair — Submit now always runs preflight first via `runPreflightCheck()` helper, then either submits (problem_framed) or shows GateBlockPanel (hybrid/solution_specific).
+- **`<this commit>`** (docs): CLAUDE.md Part 6.5 intake-gate description updated; CHANGELOG entry added.
+
+Bypass closed: prior implementation had a hole where clicking "Submit & triage" without first clicking "Check quality" sent the request through without the AI gate. New flow makes the gate mandatory.
+
+### Fixed — AI triage model identifier (#38)
+
+All 9 `lib/ai/*.ts` files were hardcoding `claude-haiku-4-5-20251001` (dated identifier). Switched to `claude-haiku-4-5` alias (Anthropic's recommended pattern for production code — auto-resolves to latest stable patch). Local verification: direct API call returned HTTP 200; previous 404/401 failure mode was specific to the dated identifier's resolution path. Unblocks the Phase 12 GTM smoke specs (test-side iteration still needed; see e2e/gtm-*.spec.ts skip comments). Commit `2a5b92c`. Closes #38.
+
 ### Added — GTM v1 PM intake launch (Phases 1-13)
 
 **Single-product progressive launch.** Ships the simplified PM-intake-driven flow as the primary user surface; full design-stage pipeline preserved as dormant code (see `DORMANT.md`). Spec: `DOCS BIG/docs/superpowers/specs/2026-05-26-gtm-pm-intake-launch-design.md` (e1eda17). Implementation plan: `DOCS BIG/docs/superpowers/plans/2026-05-26-gtm-v1-pm-intake-launch.md` (d5851a8).
