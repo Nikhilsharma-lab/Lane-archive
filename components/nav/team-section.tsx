@@ -6,7 +6,6 @@ import {
   Layers,
   InboxIcon,
   LayoutGrid,
-  ShieldCheck,
   Archive,
   ChevronRight,
 } from "lucide-react";
@@ -55,12 +54,10 @@ export function TeamSection({ team, defaultOpen = true }: Props) {
       label: "Commitments",
       badge: null,
     },
-    {
-      href: `${base}/prove`,
-      icon: ShieldCheck,
-      label: "Prove",
-      badge: team.streamCounts.prove > 0 ? { tier: 1 as const, value: team.streamCounts.prove } : null,
-    },
+    // "Prove" team item removed per GTM v1 simplification (Phase 11).
+    // The /teams/[slug]/prove route is preserved as dormant code; users can
+    // still reach it via direct URL. See
+    // DOCS BIG/docs/superpowers/specs/2026-05-26-gtm-pm-intake-launch-design.md
     {
       href: `${base}/archive`,
       icon: Archive,

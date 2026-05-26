@@ -21,6 +21,12 @@ export interface OrderedTeam extends SidebarTeam {
   itemOrder: readonly TeamItemKey[];
 }
 
+// "prove" key preserved in TeamItemKey type — the /teams/[slug]/prove route
+// is still reachable by direct URL (dormant), and getActiveNavItem still
+// resolves the key for highlighting if a user lands there. The key is
+// intentionally absent from DEFAULT_ORDER / PM_ORDER / DESIGN_HEAD_ORDER
+// arrays below so TeamSection won't render it in the sidebar.
+// See DOCS BIG/docs/superpowers/specs/2026-05-26-gtm-pm-intake-launch-design.md
 export type TeamItemKey =
   | "active_requests"
   | "intake_queue"
@@ -32,7 +38,6 @@ const DEFAULT_ORDER: readonly TeamItemKey[] = [
   "active_requests",
   "intake_queue",
   "commitments",
-  "prove",
   "archive",
 ] as const;
 
@@ -40,7 +45,6 @@ const PM_ORDER: readonly TeamItemKey[] = [
   "intake_queue",
   "active_requests",
   "commitments",
-  "prove",
   "archive",
 ] as const;
 
@@ -48,7 +52,6 @@ const DESIGN_HEAD_ORDER: readonly TeamItemKey[] = [
   "active_requests",
   "intake_queue",
   "commitments",
-  "prove",
   "archive",
 ] as const;
 

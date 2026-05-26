@@ -7,7 +7,8 @@ import { useSearchParams, useRouter, usePathname } from "next/navigation";
 import { X, Activity } from "lucide-react";
 import { ActivityTimeline } from "@/components/timeline/activity-timeline";
 import { PredesignPanel } from "@/components/requests/predesign-panel";
-import { DesignPhasePanel } from "@/components/requests/design-phase-panel";
+// DesignPhasePanel import removed per GTM v1 Phase 11.
+// Component preserved in repo (DORMANT.md) for future re-activation.
 import { DevPhasePanel } from "@/components/requests/dev-phase-panel";
 import { TrackPhasePanel } from "@/components/requests/track-phase-panel";
 import { ImpactRetrospectivePanel } from "@/components/requests/impact-retrospective-panel";
@@ -146,20 +147,9 @@ export function DetailDock({ profileRole = "member", isTestUser = false }: { pro
     [enriched?.comments]
   );
 
-  // Inline object props stabilized — prevents child re-renders caused by a
-  // new object identity on every parent render.
-  const designPhaseRequestData = useMemo(() => {
-    if (!request) return null;
-    return {
-      sensingSummary: request.sensingSummary,
-      designFrameProblem: request.designFrameProblem,
-      designFrameSuccessCriteria: request.designFrameSuccessCriteria,
-      designFrameConstraints: request.designFrameConstraints,
-      designFrameDivergence: request.designFrameDivergence,
-      description: request.description,
-      engineeringFeasibility: request.engineeringFeasibility,
-    };
-  }, [request]);
+  // designPhaseRequestData useMemo removed per GTM v1 Phase 11 — sole consumer
+  // was the now-deleted <DesignPhasePanel> render block. Re-add when the full
+  // design pipeline ships (DORMANT.md).
 
   const editRequestPayload = useMemo(() => {
     if (!request) return null;
@@ -319,19 +309,13 @@ export function DetailDock({ profileRole = "member", isTestUser = false }: { pro
                 />
               </>
             )}
-            {request.phase === "design" && designPhaseRequestData && (
-              <>
-                <Separator />
-                <DesignPhasePanel
-                  requestId={request.id}
-                  currentDesignStage={(request.designStage ?? "sense") as "sense" | "frame" | "diverge" | "converge" | "prove"}
-                  figmaUrl={request.figmaUrl}
-                  profileRole={profileRole}
-                  isTestUser={isTestUser}
-                  requestData={designPhaseRequestData}
-                />
-              </>
-            )}
+            {/*
+             * DesignPhasePanel render removed per GTM v1 Phase 11. Components
+             * preserved in repo (see DORMANT.md added in Phase 11.5) for
+             * future re-activation when the full design pipeline ships.
+             * For GTM v1, design-phase users see only the simplified
+             * <LifecycleActions> "Mark done" affordance rendered above.
+             */}
             {request.phase === "dev" && (
               <>
                 <Separator />

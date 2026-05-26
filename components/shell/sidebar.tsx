@@ -16,6 +16,7 @@ import {
   Settings,
   LogOut,
   Search,
+  ShieldCheck,
   UserPlus,
   Sun,
   Moon,
@@ -96,6 +97,13 @@ export function Sidebar({
   // Fetch team data for Zone 3
   const { data: sidebarData } = useSidebarData();
   const teams = sidebarData?.teams ?? [];
+
+  // Structural workspace role gating (workspace_members.role, NOT profiles.role)
+  // per Lane's enum-overlap discipline (CLAUDE.md Part 19; WORKING-RULES.md
+  // "Enum-overlap verification" sub-bullet codified at C4 close).
+  const isWorkspaceAdmin =
+    sidebarData?.workspace?.role === "owner" ||
+    sidebarData?.workspace?.role === "admin";
 
   function isActive(href: string) {
     return href === "/dashboard"
@@ -223,6 +231,22 @@ export function Sidebar({
                   ) : null}
                 </SidebarMenuItem>
               ))}
+
+              {/* Admin Overrides — gated on workspace_members.role IN ('owner','admin'). */}
+              {/* Lands users on the gate-override admin page from Phase 6. */}
+              {isWorkspaceAdmin && (
+                <SidebarMenuItem>
+                  <Link href="/dashboard/admin/overrides" className="contents">
+                    <SidebarMenuButton
+                      isActive={isActive("/dashboard/admin/overrides")}
+                      tooltip="Overrides"
+                    >
+                      <ShieldCheck />
+                      <span>Overrides</span>
+                    </SidebarMenuButton>
+                  </Link>
+                </SidebarMenuItem>
+              )}
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>
