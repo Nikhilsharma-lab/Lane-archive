@@ -48,7 +48,7 @@ export async function generateIterationSummary(input: {
     .join("\n\n");
 
   const { object } = await generateObject({
-    model: anthropic("claude-haiku-4-5-20251001"),
+    model: anthropic("claude-haiku-4-5"),
     schema: iterationSummarySchema,
     prompt: `You are summarizing design exploration directions for stakeholders.
 

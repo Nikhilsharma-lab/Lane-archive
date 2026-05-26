@@ -534,7 +534,7 @@ MOMENTUM: ${ctx.shippedThisWeek} shipped this week vs ${ctx.shippedLastWeek} las
   });
 
   const { object } = await generateObject({
-    model: anthropic("claude-haiku-4-5-20251001"),
+    model: anthropic("claude-haiku-4-5"),
     schema: briefSchema,
     prompt: `You are writing a morning briefing for a design ops platform called Lane.
 Today is ${today}. The user is ${userName}, role: ${role}.

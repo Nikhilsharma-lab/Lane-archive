@@ -117,7 +117,7 @@ export async function generateHandoffBrief(input: {
       : "";
 
   const { object } = await generateObject({
-    model: anthropic("claude-haiku-4-5-20251001"),
+    model: anthropic("claude-haiku-4-5"),
     schema: handoffBriefSchema,
     prompt: `You are generating a handoff document for engineers who will build this design.
 

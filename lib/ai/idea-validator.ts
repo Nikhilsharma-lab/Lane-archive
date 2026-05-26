@@ -34,7 +34,7 @@ export async function validateIdea(idea: {
 }): Promise<IdeaValidationResult> {
   try {
     const { object } = await generateObject({
-      model: anthropic("claude-haiku-4-5-20251001"),
+      model: anthropic("claude-haiku-4-5"),
       schema: ideaValidationSchema,
       prompt: `You are a senior product manager evaluating a design team idea.
 
