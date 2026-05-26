@@ -1,3 +1,10 @@
+/**
+ * @dormant Hidden from main user flow as of GTM v1 launch (2026-05-26).
+ * @see DORMANT.md → "Design stage UI"
+ * @reactivation Re-wire imports listed in DORMANT.md when shipping the
+ * full design pipeline. Tested by test/dormant-imports.test.ts.
+ * DO NOT DELETE without reading DORMANT.md first.
+ */
 "use client";
 
 import { useEffect, useState, useTransition } from "react";
