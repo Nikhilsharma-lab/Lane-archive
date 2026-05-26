@@ -25,6 +25,8 @@ export async function POST(req: NextRequest) {
     impactMetric,
     impactPrediction,
     deadlineAt,
+    goLiveDate,
+    impactDueDate,
     projectId,
     submitJustification,
     aiClassifierResult,
@@ -120,6 +122,8 @@ export async function POST(req: NextRequest) {
         impactMetric: impactMetric?.trim() || null,
         impactPrediction: impactPrediction?.trim() || null,
         deadlineAt: deadlineAt ? new Date(deadlineAt) : null,
+        goLiveDate: goLiveDate ? new Date(goLiveDate) : null,
+        impactDueDate: impactDueDate ? new Date(impactDueDate) : null,
         intakeJustification: submitJustification?.trim() || null,
         aiClassifierResult: triageResult?.classification || aiClassifierResult || null,
         aiFlagged:

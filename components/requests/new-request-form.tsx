@@ -39,6 +39,8 @@ export function NewRequestForm({ onClose, projects }: Props) {
   const [showIntakeGate, setShowIntakeGate] = useState(false);
   const [intakeJustification, setIntakeJustification] = useState("");
   const [showJustificationField, setShowJustificationField] = useState(false);
+  const [goLiveDate, setGoLiveDate] = useState<string>("");
+  const [impactDueDate, setImpactDueDate] = useState<string>("");
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -55,6 +57,8 @@ export function NewRequestForm({ onClose, projects }: Props) {
       impactMetric: form.get("impactMetric") || null,
       impactPrediction: form.get("impactPrediction") || null,
       deadlineAt: form.get("deadlineAt") || null,
+      goLiveDate: goLiveDate || null,
+      impactDueDate: impactDueDate || null,
       projectId: form.get("projectId") || null,
       submitJustification: intakeJustification.trim() || null,
       aiClassifierResult: preflight?.classification || null,
@@ -252,6 +256,45 @@ export function NewRequestForm({ onClose, projects }: Props) {
                   type="date"
                   className="w-full bg-background rounded-lg px-3 py-2.5 h-auto text-sm"
                 />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <Label
+                    htmlFor="go-live-date"
+                    className="block text-xs font-medium text-muted-foreground mb-1.5 uppercase tracking-wide"
+                  >
+                    Go-live date <span className="text-muted-foreground/60 normal-case">(optional)</span>
+                  </Label>
+                  <Input
+                    id="go-live-date"
+                    type="date"
+                    value={goLiveDate}
+                    onChange={(e) => setGoLiveDate(e.target.value)}
+                    className="w-full bg-background rounded-lg px-3 py-2.5 h-auto text-sm"
+                  />
+                  <p className="mt-1 text-[11px] text-muted-foreground/60">
+                    When do you expect this to ship?
+                  </p>
+                </div>
+                <div>
+                  <Label
+                    htmlFor="impact-due-date"
+                    className="block text-xs font-medium text-muted-foreground mb-1.5 uppercase tracking-wide"
+                  >
+                    Impact data due <span className="text-muted-foreground/60 normal-case">(optional)</span>
+                  </Label>
+                  <Input
+                    id="impact-due-date"
+                    type="date"
+                    value={impactDueDate}
+                    onChange={(e) => setImpactDueDate(e.target.value)}
+                    className="w-full bg-background rounded-lg px-3 py-2.5 h-auto text-sm"
+                  />
+                  <p className="mt-1 text-[11px] text-muted-foreground/60">
+                    When will you have impact data?
+                  </p>
+                </div>
               </div>
 
               <div>
