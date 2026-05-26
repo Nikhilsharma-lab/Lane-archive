@@ -1,3 +1,5 @@
+import "server-only";
+
 import { eq, and } from "drizzle-orm";
 import { db } from "@/db";
 import { userFunctionalTags, type FunctionalTag } from "@/db/schema";

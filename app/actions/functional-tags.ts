@@ -57,7 +57,10 @@ export async function setFunctionalTags(tags: FunctionalTag[]) {
       })),
     );
 
-    revalidatePath("/dashboard/settings/profile");
+    // Settings route group is `(settings)`, not `(dashboard)/settings` —
+    // the route URL is `/settings/profile`. Same revalidatePath silent-no-op
+    // bug class as D1 (see WORKING-RULES "Route-group revalidatePath verification").
+    revalidatePath("/settings/profile");
     revalidatePath("/onboarding");
     return { success: true };
   });

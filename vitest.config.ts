@@ -24,6 +24,9 @@ export default defineConfig({
   resolve: {
     alias: {
       '@': path.resolve(__dirname, '.'),
+      // `server-only` is a Next.js virtual module (not a real npm package).
+      // Stub it to an empty file so server-only helpers can be unit-tested.
+      'server-only': path.resolve(__dirname, 'test/stubs/server-only.ts'),
     },
   },
 })
