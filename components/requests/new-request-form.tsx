@@ -10,6 +10,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Badge } from "@/components/ui/badge";
 import { SectionLabel } from "@/components/ui/section-label";
+import { GateBlockPanel } from "./gate-block-panel";
 
 interface Props {
   onClose: () => void;
@@ -207,6 +208,7 @@ export function NewRequestForm({ onClose, projects }: Props) {
                   Description <span className="text-accent-danger">*</span>
                 </Label>
                 <Textarea
+                  id="request-description"
                   name="description"
                   required
                   rows={3}
@@ -338,97 +340,51 @@ export function NewRequestForm({ onClose, projects }: Props) {
             </div>
           </div>
 
-          {/* Intake gate — solution_specific panel */}
+          {/* Intake gate — solution_specific (hard-block per Phase 5) */}
           {showIntakeGate && preflight?.classification === "solution_specific" && (
-            <div
-              className="mt-4 rounded-lg border p-4 space-y-3"
-              style={{
-                backgroundColor: "var(--color-background-warning)",
-                borderColor: "var(--color-border-warning, var(--color-background-warning))",
+            <GateBlockPanel
+              classification="solution_specific"
+              aiExtractedProblem={preflight.reframedProblem ?? null}
+              originalDescription={description}
+              onAcceptRewrite={() => {
+                if (preflight.reframedProblem) {
+                  setDescription(preflight.reframedProblem);
+                  setShowIntakeGate(false);
+                  setPreflight(null);
+                }
               }}
-            >
-              <h3
-                className="font-semibold text-sm"
-                style={{ color: "var(--color-text-warning)" }}
-              >
-                This looks like a solution, not a problem.
-              </h3>
-              <div
-                className="text-sm space-y-2"
-                style={{ color: "var(--color-text-warning)" }}
-              >
-                <p>
-                  Lane works best when designers understand the WHY before the WHAT.
-                  When you submit &quot;build a date picker,&quot; you&apos;ve already
-                  decided the answer. The design team wants to know what users are
-                  struggling with so they can figure out the right fix together.
-                </p>
-                <p>
-                  <span className="font-medium">Try reframing:</span> instead of{" "}
-                  <em>&quot;build a date picker,&quot;</em> try{" "}
-                  <em>
-                    &quot;users can&apos;t tell what date format the form expects, and
-                    40% enter it wrong on first try.&quot;
-                  </em>
-                </p>
-                <p>What&apos;s the underlying problem you&apos;re seeing?</p>
-              </div>
-              <div className="flex flex-wrap gap-2 pt-1">
-                {preflight.reframedProblem && (
-                  <Button
-                    type="button"
-                    onClick={() => {
-                      setDescription(preflight.reframedProblem || "");
-                      setPreflight(null);
-                      setShowIntakeGate(false);
-                    }}
-                  >
-                    Accept AI rewrite
-                  </Button>
-                )}
-                <Button
-                  type="button"
-                  variant="secondary"
-                  onClick={() => {
-                    setShowIntakeGate(false);
-                    setPreflight(null);
-                    descriptionRef.current?.focus();
-                  }}
-                >
-                  Let me reframe
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  className="text-muted-foreground"
-                  onClick={() => setShowJustificationField(true)}
-                >
-                  Submit anyway with justification
-                </Button>
-              </div>
-
-              {showJustificationField && (
-                <div className="space-y-2 pt-2">
-                  <Textarea
-                    data-intake-justification
-                    placeholder="Why should this proceed as written?"
-                    value={intakeJustification}
-                    onChange={(e) => setIntakeJustification(e.target.value)}
-                    rows={2}
-                  />
-                  <Button
-                    type="button"
-                    onClick={() => {
-                      setShowIntakeGate(false);
-                      formRef.current?.requestSubmit();
-                    }}
-                    disabled={!intakeJustification.trim()}
-                  >
-                    Submit with justification
-                  </Button>
-                </div>
-              )}
-            </div>
+              onEdit={() => {
+                setShowIntakeGate(false);
+                setPreflight(null);
+                // Focus description field — ref-first, getElementById fallback.
+                const el =
+                  descriptionRef.current ??
+                  (document.getElementById(
+                    "request-description"
+                  ) as HTMLTextAreaElement | null);
+                el?.focus();
+              }}
+              onRequestOverride={async (reason) => {
+                const { requestGateOverride } = await import(
+                  "@/app/actions/gate-override"
+                );
+                const result = await requestGateOverride({
+                  title:
+                    (formRef.current?.elements.namedItem(
+                      "title"
+                    ) as HTMLInputElement | null)?.value ?? "",
+                  description,
+                  aiExtractedProblem: preflight.reframedProblem ?? null,
+                  aiClassification: preflight.classification,
+                  reason,
+                });
+                if ("error" in result) throw new Error(result.error);
+                setShowIntakeGate(false);
+                setPreflight(null);
+                // Show confirmation to the user.
+                alert("Override request sent. An admin will review.");
+              }}
+            />
           )}
 
           {/* Intake gate — hybrid panel */}
