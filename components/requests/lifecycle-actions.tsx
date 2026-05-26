@@ -74,9 +74,17 @@ export function LifecycleActions({
   async function run(actionPromise: Promise<ActionResult>) {
     setBusy(true);
     setError(null);
-    const result = await actionPromise;
-    setBusy(false);
-    if ("error" in result && result.error) setError(result.error);
+    try {
+      const result = await actionPromise;
+      if ("error" in result && result.error) setError(result.error);
+    } catch (e) {
+      // Defensive against framework-thrown signals (NEXT_REDIRECT etc) or
+      // network failures bubbling past withAuthContext. Without this guard
+      // setBusy(false) below never runs and the button stays disabled.
+      setError(e instanceof Error ? e.message : "Something went wrong.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   // CREATED — admin can assign a designer

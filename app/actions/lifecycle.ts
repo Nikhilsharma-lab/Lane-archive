@@ -63,6 +63,20 @@ export async function assignRequest(
       return { error: "Only workspace owners or admins can assign requests." };
     }
 
+    // Verify the designee is actually a member of this workspace — closes
+    // the cross-workspace assignment hole (UI gates this via workspaceDesigners
+    // prop but action layer is the load-bearing check per canon-19).
+    const [target] = await db
+      .select({ userId: workspaceMembers.userId })
+      .from(workspaceMembers)
+      .where(
+        and(
+          eq(workspaceMembers.workspaceId, profile.orgId),
+          eq(workspaceMembers.userId, designerUserId),
+        ),
+      );
+    if (!target) return { error: "Designer is not a member of this workspace." };
+
     const [request] = await db
       .select()
       .from(requests)
@@ -203,6 +217,9 @@ export async function markLaunched(requestId: string): Promise<LifecycleResult> 
     if (request.phase !== "dev" || request.kanbanState !== "done") {
       return { error: "Request must be marked done before launching." };
     }
+    if (request.launchedAt) {
+      return { error: "This request was already launched." };
+    }
 
     await db
       .update(requests)
@@ -248,8 +265,8 @@ export async function markImpact(
     if (request.requesterId !== user.id) {
       return { error: "Only the PM (requester) can mark impact." };
     }
-    if (request.phase !== "track") {
-      return { error: "Request must be launched before marking impact." };
+    if (request.phase !== "track" || request.trackStage === "complete") {
+      return { error: "Impact has already been recorded or the request is not launched." };
     }
 
     await db
