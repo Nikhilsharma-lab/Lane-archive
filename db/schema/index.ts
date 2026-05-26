@@ -30,3 +30,5 @@ export * from "./stream-guests";
 export * from "./analytics-events";
 export * from "./audit_log";
 export * from "./waitlist_approvals";
+export * from "./user-functional-tags";
+export * from "./gate-override-requests";

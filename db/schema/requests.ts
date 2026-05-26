@@ -134,6 +134,16 @@ export const requests = pgTable("requests", {
   // If request was created from an approved idea
   linkedIdeaId: uuid("linked_idea_id"),
 
+  // GTM v1 — go-live + impact dates (set by PM at intake or later)
+  goLiveDate: timestamp("go_live_date", { withTimezone: true }),
+  impactDueDate: timestamp("impact_due_date", { withTimezone: true }),
+  launchedAt: timestamp("launched_at", { withTimezone: true }),
+
+  // GTM v1 — gate-override metadata when admin bypasses the AI intake gate
+  gateOverriddenBy: uuid("gate_overridden_by").references(() => profiles.id),
+  gateOverrideReason: text("gate_override_reason"),
+  gateOverrideAt: timestamp("gate_override_at", { withTimezone: true }),
+
   // Snooze / Defer
   snoozedUntil: timestamp("snoozed_until", { withTimezone: true }),
   snoozedById: uuid("snoozed_by_id").references(() => profiles.id),

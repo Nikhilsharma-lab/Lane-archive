@@ -12,21 +12,28 @@ import { requests } from "./requests";
 
 // Linear-style notification types
 export const notificationTypeEnum = pgEnum("notification_type", [
-  "assigned",           // You were assigned to a request
-  "unassigned",         // You were removed from a request
-  "comment",            // Someone commented on a request you're subscribed to
-  "mention",            // Someone @mentioned you
-  "stage_change",       // Request moved to a new stage/phase
-  "signoff_requested",  // Your sign-off is needed (prove gate)
-  "signoff_submitted",  // Someone submitted a sign-off on your request
-  "request_approved",   // All sign-offs received, moving to dev
-  "request_rejected",   // Sign-off rejected, sent back
-  "figma_update",       // Figma file updated (especially post-handoff)
-  "idea_vote",          // Someone voted on your idea
-  "idea_approved",      // Your idea was approved and became a request
-  "nudge",              // AI nudge (private to designer)
-  "project_update",     // Project you're a member of has updates
-  "weekly_digest",      // Weekly AI digest landed (Fridays)
+  "assigned",
+  "unassigned",
+  "comment",
+  "mention",
+  "stage_change",
+  "signoff_requested",
+  "signoff_submitted",
+  "request_approved",
+  "request_rejected",
+  "figma_update",
+  "idea_vote",
+  "idea_approved",
+  "nudge",
+  "project_update",
+  "weekly_digest",
+  // GTM v1 additions
+  "request_assigned",
+  "go_live_approaching",
+  "impact_due_approaching",
+  "impact_overdue",
+  "override_requested",
+  "override_resolved",
 ]);
 
 export const notifications = pgTable("notifications", {
