@@ -18,6 +18,8 @@ import { FigmaHistory } from "@/components/requests/figma-history";
 import { TriageButton } from "@/components/requests/triage-button";
 import { EditRequestButton } from "@/components/requests/edit-request-button";
 import { ContextBriefPanel } from "@/components/requests/context-brief-panel";
+import { LifecycleActions } from "@/components/requests/lifecycle-actions";
+import { ImpactDelayBadge } from "@/components/requests/impact-delay-badge";
 import { ProjectBadge } from "@/components/projects/project-badge";
 import { RealtimeRequest } from "@/components/realtime/realtime-request";
 import { Button } from "@/components/ui/button";
@@ -46,6 +48,11 @@ interface EnrichedData {
   requesterName: string;
   project: { id: string; name: string; color: string } | null;
   canEdit: boolean;
+  // GTM v1 — LifecycleActions pre-reqs (server-supplied so the dock doesn't
+  // need a parallel client-side fetch for auth context).
+  currentUserId?: string;
+  isCurrentUserAdmin?: boolean;
+  workspaceDesigners?: { id: string; email: string | null; fullName: string | null }[];
 }
 
 const DOCK_WIDTH = 520;
@@ -205,9 +212,18 @@ export function DetailDock({ profileRole = "member", isTestUser = false }: { pro
           <p className="font-mono text-[10px] tracking-wider text-muted-foreground/60">
             #{request.id.slice(0, 6).toUpperCase()}
           </p>
-          <h2 className="text-[15px] font-semibold leading-snug text-foreground">
-            {request.title}
-          </h2>
+          <div className="flex items-start gap-2 flex-wrap">
+            <h2 className="text-[15px] font-semibold leading-snug text-foreground">
+              {request.title}
+            </h2>
+            {/* GTM v1 — admin-override pill: surfaces when the AI intake gate
+                was bypassed by an admin. See app/actions/admin-overrides.ts. */}
+            {request.gateOverriddenBy && (
+              <span className="inline-flex items-center rounded-md bg-amber-100 px-2 py-0.5 text-[10px] font-medium text-amber-900 dark:bg-amber-900/20 dark:text-amber-100">
+                Admin override
+              </span>
+            )}
+          </div>
           <div className="flex items-center gap-2 flex-wrap mt-1">
             <span
               className="rounded font-mono text-[9px] font-semibold tracking-wider uppercase px-1.5 py-0.5"
@@ -218,6 +234,14 @@ export function DetailDock({ profileRole = "member", isTestUser = false }: { pro
             <span className="font-mono text-[9px] tracking-wider uppercase text-muted-foreground/60">
               {phaseLabel} · {stageLabel}
             </span>
+            {/* GTM v1 — ImpactDelayBadge: renders only when impact_due_date is
+                past and impact_actual is not set. Safe to always mount. */}
+            <ImpactDelayBadge
+              request={{
+                impactDueDate: request.impactDueDate,
+                impactActual: request.impactActual,
+              }}
+            />
           </div>
         </div>
         <div className="flex items-center gap-2 shrink-0">
@@ -253,6 +277,29 @@ export function DetailDock({ profileRole = "member", isTestUser = false }: { pro
             {/* Project badge */}
             {enriched?.project && (
               <ProjectBadge name={enriched.project.name} color={enriched.project.color} />
+            )}
+
+            {/* GTM v1 — LifecycleActions: phase-aware next-action panel for
+                the current viewer. Renders the next legal lifecycle transition
+                (Assign → Start → Mark done → Mark launched → Mark impact) or
+                null when the viewer has no action at this state. Surfaced
+                above the phase panels so the relevant action is the first
+                thing the viewer sees. */}
+            {request.phase && enriched?.currentUserId && (
+              <>
+                <Separator />
+                <LifecycleActions
+                  requestId={request.id}
+                  currentUserId={enriched.currentUserId}
+                  requesterId={request.requesterId}
+                  designerOwnerId={request.designerOwnerId}
+                  phase={request.phase}
+                  kanbanState={request.kanbanState ?? null}
+                  trackStage={request.trackStage ?? null}
+                  workspaceDesigners={enriched.workspaceDesigners ?? []}
+                  isAdmin={enriched.isCurrentUserAdmin ?? false}
+                />
+              </>
             )}
 
             {/* Phase panel */}

@@ -12,8 +12,9 @@ import {
   requestContextBriefs,
   impactRetrospectives,
   projects,
+  workspaceMembers,
 } from "@/db/schema";
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, isNull, ne } from "drizzle-orm";
 
 export async function GET(
   _req: Request,
@@ -147,6 +148,49 @@ export async function GET(
     profile.role === "lead" ||
     profile.role === "admin";
 
+  // GTM v1 — surface lifecycle-action pre-reqs for LifecycleActions in the
+  // detail-dock. Structural role (workspace_members.role) is the source of
+  // truth per Lane's dual-enum discipline (CLAUDE.md Part 19), not profile.role.
+  let isCurrentUserAdmin = false;
+  let workspaceDesigners: { id: string; email: string | null; fullName: string | null }[] = [];
+  try {
+    const [membership] = await db
+      .select({ role: workspaceMembers.role })
+      .from(workspaceMembers)
+      .where(
+        and(
+          eq(workspaceMembers.workspaceId, profile.orgId),
+          eq(workspaceMembers.userId, user.id),
+        ),
+      );
+    isCurrentUserAdmin =
+      membership?.role === "owner" || membership?.role === "admin";
+  } catch {
+    // silent fail — admin gate defaults to false
+  }
+  try {
+    // For GTM v1 simplicity, surface all active workspace members (left_at is
+    // null) as potential designer assignees. A future refinement could filter
+    // to users with `designer` or `lead_designer` functional tags.
+    workspaceDesigners = await db
+      .select({
+        id: profiles.id,
+        email: profiles.email,
+        fullName: profiles.fullName,
+      })
+      .from(workspaceMembers)
+      .innerJoin(profiles, eq(workspaceMembers.userId, profiles.id))
+      .where(
+        and(
+          eq(workspaceMembers.workspaceId, profile.orgId),
+          isNull(profiles.leftAt),
+          ne(profiles.id, request.requesterId),
+        ),
+      );
+  } catch {
+    // silent fail — empty designer list falls through to "no options" UX
+  }
+
   return NextResponse.json({
     request,
     aiAnalysis,
@@ -158,6 +202,9 @@ export async function GET(
     requesterName,
     project,
     canEdit,
+    currentUserId: user.id,
+    isCurrentUserAdmin,
+    workspaceDesigners,
   });
   });
 }
