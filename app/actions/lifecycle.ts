@@ -1,8 +1,8 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { eq } from "drizzle-orm";
-import { requests, auditLog } from "@/db/schema";
+import { and, eq } from "drizzle-orm";
+import { requests, auditLog, workspaceMembers } from "@/db/schema";
 import { withAuthContext } from "@/lib/auth-context";
 import { createNotification } from "@/lib/notifications";
 
@@ -27,12 +27,15 @@ import { createNotification } from "@/lib/notifications";
 // so the title/body/url notNull fields are always populated and any insert
 // failure is swallowed (notification problems must never break the action).
 //
-// Role gating: assignRequest is admin/design-head gated at the UI layer
-// (LifecycleActions only renders the assign control when isAdmin is true),
-// and the action additionally validates the actor's workspace membership
-// implicitly through withAuthContext + the request.orgId match. The
-// designer-only and PM-only actions are gated by direct comparison against
-// request.designerOwnerId / request.requesterId.
+// Role gating:
+//   - assignRequest is admin-only at BOTH the action layer (workspace_members.role
+//     check, mirroring gate-override.approveGateOverride) AND the UI layer
+//     (LifecycleActions only renders the assign control when isAdmin is true).
+//     Server-side gating is the load-bearing one per CLAUDE.md Part 19 + canon-19
+//     "structural role gating" — UI-only gating is a known vulnerability class
+//     (issue #71 / RLS-decorative infra gotcha).
+//   - markInProgress and markDone gate on request.designerOwnerId === user.id
+//   - markLaunched and markImpact gate on request.requesterId === user.id (PM)
 
 type LifecycleResult = { success: true } | { error: string };
 
@@ -42,6 +45,23 @@ export async function assignRequest(
 ): Promise<LifecycleResult> {
   return withAuthContext(async ({ user, profile, db }) => {
     if (!profile.orgId) return { error: "No workspace" };
+
+    // Admin gate at the action layer — mirrors gate-override.approveGateOverride
+    // and members.removeMember. UI also gates this via isAdmin prop on
+    // LifecycleActions, but the action layer is the load-bearing check per
+    // CLAUDE.md Part 19 + canon-19.
+    const [membership] = await db
+      .select({ role: workspaceMembers.role })
+      .from(workspaceMembers)
+      .where(
+        and(
+          eq(workspaceMembers.workspaceId, profile.orgId),
+          eq(workspaceMembers.userId, user.id),
+        ),
+      );
+    if (!membership || (membership.role !== "owner" && membership.role !== "admin")) {
+      return { error: "Only workspace owners or admins can assign requests." };
+    }
 
     const [request] = await db
       .select()
@@ -180,7 +200,7 @@ export async function markLaunched(requestId: string): Promise<LifecycleResult> 
     if (request.requesterId !== user.id) {
       return { error: "Only the PM (requester) can mark this launched." };
     }
-    if (request.phase !== "dev") {
+    if (request.phase !== "dev" || request.kanbanState !== "done") {
       return { error: "Request must be marked done before launching." };
     }
 
