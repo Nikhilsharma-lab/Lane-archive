@@ -30,6 +30,10 @@
     {
       "path": "/api/cron/resolve-orphans",
       "schedule": "0 4 * * *"
+    },
+    {
+      "path": "/api/cron/nudge-dates",
+      "schedule": "0 5 * * *"
     }
   ]
 }
