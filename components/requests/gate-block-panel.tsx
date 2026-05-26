@@ -6,6 +6,13 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 
 interface Props {
+  /**
+   * Drives copy variant. Per GTM v1 amendment 2026-05-26 both hybrid and
+   * solution_specific are hard-blocked, but the messaging differs to
+   * reflect why each was caught (solution_specific = pure solution with
+   * no problem; hybrid = a mix that needs the problem isolated).
+   */
+  classification: "solution_specific" | "hybrid";
   aiExtractedProblem: string | null;
   onAcceptRewrite: () => void;
   onEdit: () => void;
@@ -13,11 +20,20 @@ interface Props {
 }
 
 export function GateBlockPanel({
+  classification,
   aiExtractedProblem,
   onAcceptRewrite,
   onEdit,
   onRequestOverride,
 }: Props) {
+  const heading =
+    classification === "solution_specific"
+      ? "This reads as a solution, not a problem."
+      : "This mixes a problem and a proposed solution.";
+  const subhead =
+    classification === "solution_specific"
+      ? "Lane works best when designers understand the WHY before the WHAT."
+      : "Lane works best when the problem and the proposed solution are filed separately so the designer can explore the problem independently.";
   const [showOverrideForm, setShowOverrideForm] = useState(false);
   const [overrideReason, setOverrideReason] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -53,10 +69,10 @@ export function GateBlockPanel({
         className="font-semibold text-sm"
         style={{ color: "var(--color-text-warning)" }}
       >
-        This looks like a solution, not a problem.
+        {heading}
       </h3>
       <p className="text-sm" style={{ color: "var(--color-text-warning)" }}>
-        Lane works best when designers understand the WHY before the WHAT.
+        {subhead}
       </p>
 
       {aiExtractedProblem && (

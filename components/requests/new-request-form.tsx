@@ -39,67 +39,29 @@ export function NewRequestForm({ onClose, projects }: Props) {
   const [preflightLoading, setPreflightLoading] = useState(false);
   const [preflightError, setPreflightError] = useState<string | null>(null);
   const [showIntakeGate, setShowIntakeGate] = useState(false);
-  const [intakeJustification, setIntakeJustification] = useState("");
-  const [showJustificationField, setShowJustificationField] = useState(false);
+  // intakeJustification + showJustificationField state removed per GTM v1
+  // amendment 2026-05-26 — the hybrid soft-justification panel was replaced
+  // by the unified GateBlockPanel (hard-block + admin override for both
+  // hybrid and solution_specific).
   const [goLiveDate, setGoLiveDate] = useState<string>("");
   const [impactDueDate, setImpactDueDate] = useState<string>("");
   const [overrideSent, setOverrideSent] = useState(false);
 
-  async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    setLoading(true);
-    setError(null);
-
-    const form = new FormData(e.currentTarget);
-    const body = {
-      title: form.get("title"),
-      description: form.get("description"),
-      businessContext: form.get("businessContext") || null,
-      successMetrics: form.get("successMetrics") || null,
-      figmaUrl: form.get("figmaUrl") || null,
-      impactMetric: form.get("impactMetric") || null,
-      impactPrediction: form.get("impactPrediction") || null,
-      deadlineAt: form.get("deadlineAt") || null,
-      goLiveDate: goLiveDate || null,
-      impactDueDate: impactDueDate || null,
-      projectId: form.get("projectId") || null,
-      submitJustification: intakeJustification.trim() || null,
-      aiClassifierResult: preflight?.classification || null,
-      aiFlagged:
-        preflight?.classification === "solution_specific" ||
-        preflight?.classification === "hybrid"
-          ? preflight.classification
-          : null,
-      aiExtractedProblem: preflight?.reframedProblem || null,
-      aiExtractedSolution: preflight?.extractedSolution || null,
-    };
-
-    const res = await fetch("/api/requests", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-
-    if (!res.ok) {
-      const data = await res.json();
-      setError(data.message ?? data.error ?? "Something went wrong");
-      setLoading(false);
-      return;
-    }
-
-    router.refresh();
-    onClose();
-  }
-
-  async function handlePreflight() {
-    if (!formRef.current) return;
+  /**
+   * Runs the AI preflight check and returns the result. State is also
+   * updated so the quality-score panel + GateBlockPanel can render.
+   * Returns null if preflight failed (network/AI error) — caller decides
+   * whether to surface an error or proceed.
+   */
+  async function runPreflightCheck(): Promise<PreflightResult | null> {
+    if (!formRef.current) return null;
     const form = new FormData(formRef.current);
     const title = (form.get("title") as string) ?? "";
     const description = (form.get("description") as string) ?? "";
 
     if (!title.trim() || !description.trim()) {
       setPreflightError("Add a title and description first");
-      return;
+      return null;
     }
 
     setPreflightLoading(true);
@@ -123,14 +85,79 @@ export function NewRequestForm({ onClose, projects }: Props) {
       if (!res.ok) throw new Error("preflight_failed");
       const data: PreflightResult = await res.json();
       setPreflight(data);
-      if (data.classification === "solution_specific" || data.classification === "hybrid") {
-        setShowIntakeGate(true);
-      }
+      return data;
     } catch {
-      setPreflightError("Quality check failed — you can still submit");
+      setPreflightError("Quality check failed — please try again");
+      return null;
     } finally {
       setPreflightLoading(false);
     }
+  }
+
+  async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setLoading(true);
+    setError(null);
+
+    // GTM v1 hard-gate: always run the AI classifier before submission.
+    // If the user already ran preflight manually (cached in state), use that;
+    // otherwise run it now. Either way, the gate decision happens BEFORE
+    // /api/requests is called.
+    const classification = preflight ?? (await runPreflightCheck());
+    if (!classification) {
+      // Preflight failed — runPreflightCheck already set preflightError.
+      setLoading(false);
+      return;
+    }
+
+    // Hard-block hybrid + solution_specific. Server enforces this too
+    // (app/api/requests/route.ts:96-129), but blocking here saves a
+    // round-trip and surfaces the GateBlockPanel for the override flow.
+    if (
+      classification.classification === "solution_specific" ||
+      classification.classification === "hybrid"
+    ) {
+      setShowIntakeGate(true);
+      setLoading(false);
+      return;
+    }
+
+    // problem_framed — proceed to actual submit.
+    const form = new FormData(e.currentTarget);
+    const body = {
+      title: form.get("title"),
+      description: form.get("description"),
+      businessContext: form.get("businessContext") || null,
+      successMetrics: form.get("successMetrics") || null,
+      figmaUrl: form.get("figmaUrl") || null,
+      impactMetric: form.get("impactMetric") || null,
+      impactPrediction: form.get("impactPrediction") || null,
+      deadlineAt: form.get("deadlineAt") || null,
+      goLiveDate: goLiveDate || null,
+      impactDueDate: impactDueDate || null,
+      projectId: form.get("projectId") || null,
+      submitJustification: null, // deprecated — server no longer reads this
+      aiClassifierResult: classification.classification,
+      aiFlagged: null, // problem_framed is never flagged
+      aiExtractedProblem: classification.reframedProblem || null,
+      aiExtractedSolution: classification.extractedSolution || null,
+    };
+
+    const res = await fetch("/api/requests", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+    if (!res.ok) {
+      const data = await res.json();
+      setError(data.message ?? data.error ?? "Something went wrong");
+      setLoading(false);
+      return;
+    }
+
+    router.refresh();
+    onClose();
   }
 
   return (
@@ -157,17 +184,14 @@ export function NewRequestForm({ onClose, projects }: Props) {
           ref={formRef}
           onSubmit={handleSubmit}
           onChange={(e) => {
-            const target = e.target as HTMLElement;
-            // Don't reset preflight state when typing in the justification field —
-            // it's inside the form, so its change events bubble here, but a reset
-            // would collapse the intake-gate panel mid-type.
-            if (target.closest('[data-intake-justification]')) return;
+            // Reset preflight + gate state whenever the user edits any field.
+            // The old "don't reset inside the justification field" carve-out
+            // was removed alongside the soft-justification escape (GTM v1
+            // amendment 2026-05-26).
             if (preflight || preflightError) {
               setPreflight(null);
               setPreflightError(null);
               setShowIntakeGate(false);
-              setShowJustificationField(false);
-              setIntakeJustification("");
             }
           }}
           className="px-6 py-5"
@@ -342,150 +366,60 @@ export function NewRequestForm({ onClose, projects }: Props) {
             </div>
           </div>
 
-          {/* Intake gate — solution_specific (hard-block per Phase 5) */}
-          {showIntakeGate && preflight?.classification === "solution_specific" && (
-            <GateBlockPanel
-              aiExtractedProblem={preflight.reframedProblem ?? null}
-              onAcceptRewrite={() => {
-                if (preflight.reframedProblem) {
-                  setDescription(preflight.reframedProblem);
+          {/*
+           * Intake gate — hard-block for BOTH solution_specific AND hybrid
+           * per GTM v1 amendment 2026-05-26. Old hybrid soft-justification
+           * panel removed; both classifications now flow through the same
+           * GateBlockPanel which differentiates copy via the `classification`
+           * prop. Admin override is the only path through for either.
+           */}
+          {showIntakeGate &&
+            (preflight?.classification === "solution_specific" ||
+              preflight?.classification === "hybrid") && (
+              <GateBlockPanel
+                classification={preflight.classification}
+                aiExtractedProblem={preflight.reframedProblem ?? null}
+                onAcceptRewrite={() => {
+                  if (preflight.reframedProblem) {
+                    setDescription(preflight.reframedProblem);
+                    setShowIntakeGate(false);
+                    setPreflight(null);
+                  }
+                }}
+                onEdit={() => {
                   setShowIntakeGate(false);
                   setPreflight(null);
-                }
-              }}
-              onEdit={() => {
-                setShowIntakeGate(false);
-                setPreflight(null);
-                // Focus description field — ref-first, getElementById fallback.
-                const el =
-                  descriptionRef.current ??
-                  (document.getElementById(
-                    "request-description"
-                  ) as HTMLTextAreaElement | null);
-                el?.focus();
-              }}
-              onRequestOverride={async (reason) => {
-                const result = await requestGateOverride({
-                  title:
-                    (formRef.current?.elements.namedItem(
-                      "title"
-                    ) as HTMLInputElement | null)?.value ?? "",
-                  description,
-                  aiExtractedProblem: preflight.reframedProblem ?? null,
-                  aiClassification: preflight.classification,
-                  reason,
-                });
-                if ("error" in result) throw new Error(result.error);
-                setShowIntakeGate(false);
-                setPreflight(null);
-                setOverrideSent(true);
-              }}
-            />
-          )}
+                  // Focus description field — ref-first, getElementById fallback.
+                  const el =
+                    descriptionRef.current ??
+                    (document.getElementById(
+                      "request-description"
+                    ) as HTMLTextAreaElement | null);
+                  el?.focus();
+                }}
+                onRequestOverride={async (reason) => {
+                  const result = await requestGateOverride({
+                    title:
+                      (formRef.current?.elements.namedItem(
+                        "title"
+                      ) as HTMLInputElement | null)?.value ?? "",
+                    description,
+                    aiExtractedProblem: preflight.reframedProblem ?? null,
+                    aiClassification: preflight.classification,
+                    reason,
+                  });
+                  if ("error" in result) throw new Error(result.error);
+                  setShowIntakeGate(false);
+                  setPreflight(null);
+                  setOverrideSent(true);
+                }}
+              />
+            )}
 
           {overrideSent && (
             <Callout variant="success">
               Override request sent. An admin will review it shortly.
             </Callout>
-          )}
-
-          {/* Intake gate — hybrid panel */}
-          {showIntakeGate && preflight?.classification === "hybrid" && (
-            <div
-              className="mt-4 rounded-lg border p-4 space-y-3"
-              style={{
-                backgroundColor: "var(--color-background-warning)",
-                borderColor: "var(--color-border-warning, var(--color-background-warning))",
-              }}
-            >
-              <h3
-                className="font-semibold text-sm"
-                style={{ color: "var(--color-text-warning)" }}
-              >
-                We found a problem inside a solution.
-              </h3>
-              <div
-                className="text-sm space-y-2"
-                style={{ color: "var(--color-text-warning)" }}
-              >
-                <p>
-                  You described both the problem and a proposed fix. Lane will keep
-                  the problem and set the solution aside — the design team will
-                  explore solutions after they understand the problem.
-                </p>
-                {preflight.reframedProblem && (
-                  <p>
-                    <span className="font-medium">Problem we extracted:</span>{" "}
-                    &quot;{preflight.reframedProblem}&quot;
-                  </p>
-                )}
-                {preflight.extractedSolution && (
-                  <p>
-                    <span className="font-medium">Solution you proposed:</span>{" "}
-                    &quot;{preflight.extractedSolution}&quot;{" "}
-                    <span className="text-xs opacity-75">
-                      (flagged for designer reference)
-                    </span>
-                  </p>
-                )}
-                <p>Submit with just the problem, or edit if we got it wrong.</p>
-              </div>
-              <div className="flex flex-wrap gap-2 pt-1">
-                {preflight.reframedProblem && (
-                  <Button
-                    type="button"
-                    onClick={() => {
-                      setDescription(preflight.reframedProblem || "");
-                      setPreflight(null);
-                      setShowIntakeGate(false);
-                    }}
-                  >
-                    Submit with extracted problem
-                  </Button>
-                )}
-                <Button
-                  type="button"
-                  variant="secondary"
-                  onClick={() => {
-                    setShowIntakeGate(false);
-                    setPreflight(null);
-                    descriptionRef.current?.focus();
-                  }}
-                >
-                  Let me edit
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  className="text-muted-foreground"
-                  onClick={() => setShowJustificationField(true)}
-                >
-                  Submit anyway with justification
-                </Button>
-              </div>
-
-              {showJustificationField && (
-                <div className="space-y-2 pt-2">
-                  <Textarea
-                    data-intake-justification
-                    placeholder="Why should this proceed as written?"
-                    value={intakeJustification}
-                    onChange={(e) => setIntakeJustification(e.target.value)}
-                    rows={2}
-                  />
-                  <Button
-                    type="button"
-                    onClick={() => {
-                      setShowIntakeGate(false);
-                      formRef.current?.requestSubmit();
-                    }}
-                    disabled={!intakeJustification.trim()}
-                  >
-                    Submit with justification
-                  </Button>
-                </div>
-              )}
-            </div>
           )}
 
           {/* Pre-flight results panel */}
@@ -581,35 +515,27 @@ export function NewRequestForm({ onClose, projects }: Props) {
             >
               Cancel
             </Button>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={handlePreflight}
-              disabled={preflightLoading}
-              className="text-sm"
-            >
-              {preflightLoading ? (
-                <>
-                  <span className="inline-block w-3 h-3 border-2 border-t-primary rounded-full animate-spin" />
-                  Checking…
-                </>
-              ) : (
-                "Check quality"
-              )}
-            </Button>
+            {/*
+             * Single Submit button per GTM v1 amendment 2026-05-26 — the
+             * old "Check quality" button (which separately triggered the
+             * AI gate) was redundant + bypassable. Submit now always runs
+             * preflight via handleSubmit → runPreflightCheck → branch on
+             * classification (block hybrid/solution_specific, proceed for
+             * problem_framed).
+             */}
             <Button
               type="submit"
               variant="default"
-              disabled={loading || showIntakeGate}
+              disabled={loading || preflightLoading || showIntakeGate}
               className="text-sm px-5"
             >
-              {loading ? (
+              {loading || preflightLoading ? (
                 <>
                   <span className="inline-block w-3.5 h-3.5 border-2 border-primary-foreground/40 border-t-primary-foreground rounded-full animate-spin" />
-                  Triaging…
+                  {preflightLoading ? "Checking…" : "Submitting…"}
                 </>
               ) : (
-                "Submit & triage"
+                "Submit"
               )}
             </Button>
           </div>
