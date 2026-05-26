@@ -7,6 +7,47 @@ All notable changes are documented here. Update this file with every PR before m
 
 ---
 
+## 2026-05-26
+
+### Added — GTM v1 PM intake launch (Phases 1-13)
+
+**Single-product progressive launch.** Ships the simplified PM-intake-driven flow as the primary user surface; full design-stage pipeline preserved as dormant code (see `DORMANT.md`). Spec: `DOCS BIG/docs/superpowers/specs/2026-05-26-gtm-pm-intake-launch-design.md` (e1eda17). Implementation plan: `DOCS BIG/docs/superpowers/plans/2026-05-26-gtm-v1-pm-intake-launch.md` (d5851a8).
+
+Schema (migration 0022 + 0023):
+- `requests`: +6 nullable cols (go_live_date, impact_due_date, launched_at, gate_overridden_by, gate_override_reason, gate_override_at) + CHECK constraints for ai_classification + coherence guards
+- New tables: `user_functional_tags` (composite PK, CHECK on tag enum), `gate_override_requests` (resolution CHECK, workspace index)
+- `notification_type` enum +6 values (request_assigned, go_live_approaching, impact_due_approaching, impact_overdue, override_requested, override_resolved)
+
+Server actions:
+- `app/actions/functional-tags.ts` — setFunctionalTags
+- `app/actions/gate-override.ts` — request/approve/deny admin override flow
+- `app/actions/lifecycle.ts` — 5 GTM lifecycle transitions (assign/start/done/launched/impact) all using withAuthContext
+
+UI:
+- Onboarding tag picker (`components/onboarding/functional-tag-picker.tsx`)
+- Intake form date pickers (go-live + impact-due)
+- Hard-block GateBlockPanel for solution_specific intake classification — `Use rewrite / Edit / Request override`. The previous "Submit anyway with justification" escape is removed.
+- Admin Overrides page at `/dashboard/admin/overrides` with approve/deny + reason
+- LifecycleActions phase-aware action panel in detail-dock + ImpactDelayBadge + Admin override pill
+- Design-stage UI removed from sidebar + detail-dock (preserved in repo)
+- Admin "Overrides" sidebar entry (gated on workspace_members.role)
+
+Infra:
+- New daily cron `/api/cron/nudge-dates` at 5am UTC for in-app notifications (go-live/impact-due approaching + impact-overdue)
+- DORMANT.md tracking discipline (inventory + @dormant headers on 7 preserved components + import canary test)
+- Playwright e2e port shifted 3000 → 3100 (avoids local conflict with unrelated Next.js dev servers)
+- vitest server-only stub (test/stubs/server-only.ts) so server-only helpers stay testable
+
+Test count: 279 unit (245 baseline + 34 new) + 79 pgtap (60 + 19 from migration 0022). E2e: 26/29 baseline pass after port fix; 2 GTM smoke specs (gtm-intake-flow + gtm-gate-override) skipped pending issue #38 (Anthropic model `claude-haiku-4-5-20251001` returns 404 — AI triage required for both flows). Once #38 is resolved, removing the two `test.skip()` wrappers in `e2e/gtm-*.spec.ts` is sufficient to bring them green.
+
+Commits (in order): f0a606b, 0c16d8e, b940487, fdf021e, 942f32f, f7c7396, 807e4e9, 763f907, bf19e4e, 263f814, 49932b0, c08b2b0, ac01c29, 62836d8, 112002b, 075ff8f, 00ae54f, 165f94c, 36f1b89, 48c09fb.
+
+### Known outstanding for next session
+- **Issue #38 (AI triage 404)**: blocks Phase 12 e2e smoke verification. Likely needs Anthropic model identifier bump at `lib/ai/triage.ts:70` (and verify other `lib/ai/*` files don't share the same stale identifier). Once fixed: remove `test.skip(...)` lines from both `e2e/gtm-*.spec.ts` files; e2e count should rise to 28/29 (3 pre-existing failures unrelated to GTM remain).
+- Phase 0 deploy blockers (UPSTASH env vars verify, NEXT_PUBLIC_APP_URL verify, ANTHROPIC_API_KEY production verify, 16 demo profiles cleanup) remain for the user to handle manually before production ship.
+
+---
+
 ## 2026-05-25
 
 ### Shipped

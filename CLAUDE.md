@@ -17,6 +17,7 @@ Before touching navigation, sidebar, onboarding, empty states, or request intake
 
 - **`docs/nav-spec.md`** — left navigation architecture, three-zone sidebar, role-aware ordering, badge hierarchy, empty/overflow states, workspace switcher, keyboard navigation, guest flow, team creation
 - **`docs/onboarding-spec.md`** — three-persona onboarding (Design Head / Designer / PM), intake check UI that aligns to Part 2 Stage 1, progressive disclosure moments, sample team flow, weekly digest introduction
+- **`DORMANT.md`** — inventory of intentionally hidden but preserved features (design stages, prove gate, iteration cards). Read before touching any file under `components/requests/` or `components/iterations/` that you don't recognize from current UI flows.
 
 ### Vocabulary lock (applies to all UI, copy, labels, empty states)
 
@@ -341,6 +342,38 @@ To Do → In Progress → In Review → Design QA → Done
   signed_at: timestamp,
 }
 ```
+
+---
+
+## Part 6.5: GTM v1 Lifecycle State Mapping
+
+GTM v1 ships a simplified PM-intake-driven flow that maps onto the existing 4-phase model without enum changes. The 6 observable states layer on top of `requests.phase`, `requests.kanban_state`, and `requests.track_stage`:
+
+| GTM state | `phase` | Additional fields |
+|---|---|---|
+| CREATED | `predesign` | `designer_owner_id = NULL` |
+| ASSIGNED | `predesign` | `designer_owner_id` set |
+| IN PROGRESS | `design` | `design_stage` unused in GTM UI |
+| DONE | `dev` | `kanban_state = 'done'` |
+| LAUNCHED | `track` | `launched_at` set, `track_stage = 'measuring'` |
+| IMPACT MARKED | `track` | `impact_actual` set, `track_stage = 'complete'` |
+
+**Server actions** (`app/actions/lifecycle.ts`):
+- `assignRequest(requestId, designerUserId)` — admin assigns designer
+- `markInProgress(requestId)` — designer starts work
+- `markDone(requestId)` — designer completes design
+- `markLaunched(requestId)` — PM marks feature shipped (sets `launched_at`)
+- `markImpact(requestId, impactActual)` — PM records actual impact
+
+All 5 use `withAuthContext`, log audit_log entries, and notify via `createNotification`. Role gating: assignRequest checks `workspace_members.role` (structural admin); others check `designerOwnerId` or `requesterId` direct match.
+
+**Intake gate** (`components/requests/gate-block-panel.tsx` + `app/actions/gate-override.ts`): solution_specific requests are hard-blocked at submission. PMs see "Use rewrite / Edit / Request admin override". Admin override flow at `/dashboard/admin/overrides` produces a visible "Admin override" pill on the resulting request.
+
+**Functional tags** (`db/schema/user-functional-tags.ts`): orthogonal to `profiles.role`. A user can hold multiple tags per workspace (pm / design_head / lead_designer / designer / developer). Tags drive GTM feature routing; legacy `profiles.role` is unchanged and still used by 62 pre-existing call sites. The two systems coexist permanently — see Part 19 addendum.
+
+**Impact delay counter** (`lib/impact-delay.ts` + `components/requests/impact-delay-badge.tsx`): pure derivation from `impact_due_date` + `impact_actual`. Daily cron at `/api/cron/nudge-dates` (5am UTC) fires in-app notifications at 3 and 1 days before go-live + impact-due, and daily after impact-due passes.
+
+For the full spec: `DOCS BIG/docs/superpowers/specs/2026-05-26-gtm-pm-intake-launch-design.md` (committed `e1eda17`).
 
 ---
 
@@ -1009,6 +1042,15 @@ Even if the secret was seen during the session (by legitimate CLI use or acciden
 3. Do not continue using the exposed secret — have the user rotate first, then resume with the new value
 
 **Why this exists:** On 2026-04-24 I ran `vercel env pull` to check `DIRECT_DATABASE_URL`, which dumped the Supabase DB password and service role key into my session context. I then typed the password back in a later message. No external leak happened, but the exposure-then-re-emit pattern is exactly what credential-rotation discipline is designed to prevent. This rule exists so no future session repeats that flow.
+
+### Role enums — two parallel systems
+
+As of GTM v1 launch (2026-05-26), Lane has TWO role systems that coexist permanently:
+
+- **`profiles.role`** — legacy functional enum (pm / designer / developer / lead / admin). Used by ~62 call sites: pre-existing action guards, AI prompts, sidebar visibility. Single-valued per user. Do not refactor away — it's load-bearing for the design pipeline product surface (dormant per DORMANT.md).
+- **`user_functional_tags.tag`** — GTM v1 multi-valued tag set (pm / design_head / lead_designer / designer / developer). Users can hold multiple tags per workspace. Drives only GTM feature routing (intake form visibility, "Mark impact" affordance, etc.). Lives in `lib/functional-tags.ts` + `app/actions/functional-tags.ts`.
+
+Permissions (structural workspace admin checks: owner / admin / member / guest) live in a THIRD place: `workspace_members.role`. Use `workspace_members.role` for any admin gating (e.g., "can this user approve overrides", "can this user assign a designer"). NEVER use `profiles.role` for permission gates — it's a functional/historical label, not a permission system. This trap is codified at canon-19 ("Enum-overlap verification across similarly-named columns").
 
 ## Skill routing
 
