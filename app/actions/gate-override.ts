@@ -2,16 +2,14 @@
 
 import { revalidatePath } from "next/cache";
 import { eq, and } from "drizzle-orm";
-import { createClient } from "@/lib/supabase/server";
-import { withUserDb } from "@/db/user";
 import {
   gateOverrideRequests,
   workspaceMembers,
-  profiles,
   requests,
   auditLog,
 } from "@/db/schema";
 import { createNotification, notifyMany } from "@/lib/notifications";
+import { withAuthContext } from "@/lib/auth-context";
 
 // Phase 6 — admin override actions for the AI intake gate.
 //
@@ -21,6 +19,9 @@ import { createNotification, notifyMany } from "@/lib/notifications";
 //   - approveGateOverride: workspace admin/owner approves an override, which
 //     materializes the bypassed Request with gate_overridden_* metadata.
 //   - denyGateOverride: workspace admin/owner denies an override.
+//
+// All three use `withAuthContext` (lib/auth-context.ts) for auth + profile +
+// withUserDb in one helper — consistent with members.ts, ownership.ts, invites.ts.
 //
 // Notification shape: uses `createNotification` / `notifyMany` from
 // lib/notifications.ts. Those helpers (a) provide the title/url/body fields
@@ -45,20 +46,8 @@ export type RequestGateOverrideInput = {
 };
 
 export type RequestGateOverrideResult =
-  | { ok: true; overrideId: string }
+  | { success: true; overrideId: string }
   | { error: string };
-
-async function getAuthedUserId(): Promise<string | null> {
-  try {
-    const supabase = await createClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-    return user?.id ?? null;
-  } catch {
-    return null;
-  }
-}
 
 export async function requestGateOverride(
   input: RequestGateOverrideInput,
@@ -67,18 +56,14 @@ export async function requestGateOverride(
     return { error: "Title, description, and reason are required." };
   }
 
-  const userId = await getAuthedUserId();
-  if (!userId) return { error: "Not authenticated" };
-
-  return withUserDb(userId, async (db) => {
-    const [profile] = await db.select().from(profiles).where(eq(profiles.id, userId));
-    if (!profile?.orgId) return { error: "No workspace" };
+  return withAuthContext(async ({ user, profile, db }) => {
+    if (!profile.orgId) return { error: "No workspace" };
 
     const [override] = await db
       .insert(gateOverrideRequests)
       .values({
         workspaceId: profile.orgId,
-        requesterUserId: userId,
+        requesterUserId: user.id,
         originalTitle: input.title.trim(),
         originalDescription: input.description.trim(),
         aiExtractedProblem: input.aiExtractedProblem,
@@ -102,7 +87,7 @@ export async function requestGateOverride(
       await notifyMany(db, {
         orgId: profile.orgId,
         recipientIds: adminUserIds,
-        actorId: userId,
+        actorId: user.id,
         type: "override_requested",
         // requestId stays null — override has no Request yet; admin lands on
         // /dashboard/admin/overrides via the url below.
@@ -115,7 +100,7 @@ export async function requestGateOverride(
 
     await db.insert(auditLog).values({
       workspaceId: profile.orgId,
-      actorUserId: userId,
+      actorUserId: user.id,
       eventType: "request.gate_override_requested",
       eventData: {
         override_request_id: override.id,
@@ -124,8 +109,8 @@ export async function requestGateOverride(
     });
 
     revalidatePath("/dashboard/admin/overrides");
-    return { ok: true, overrideId: override.id };
-  });
+    return { success: true as const, overrideId: override.id };
+  }) as Promise<RequestGateOverrideResult>;
 }
 
 export async function approveGateOverride(input: {
@@ -136,12 +121,8 @@ export async function approveGateOverride(input: {
     return { error: "Approval reason is required." };
   }
 
-  const userId = await getAuthedUserId();
-  if (!userId) return { error: "Not authenticated" };
-
-  return withUserDb(userId, async (db) => {
-    const [profile] = await db.select().from(profiles).where(eq(profiles.id, userId));
-    if (!profile?.orgId) return { error: "No workspace" };
+  return withAuthContext(async ({ user, profile, db }) => {
+    if (!profile.orgId) return { error: "No workspace" };
 
     // Caller must be workspace admin (owner or admin) — workspace_members.role.
     const [membership] = await db
@@ -150,7 +131,7 @@ export async function approveGateOverride(input: {
       .where(
         and(
           eq(workspaceMembers.workspaceId, profile.orgId),
-          eq(workspaceMembers.userId, userId),
+          eq(workspaceMembers.userId, user.id),
         ),
       );
     if (!membership || (membership.role !== "owner" && membership.role !== "admin")) {
@@ -184,7 +165,7 @@ export async function approveGateOverride(input: {
         predesignStage: "intake",
         aiClassifierResult: override.aiClassification,
         aiExtractedProblem: override.aiExtractedProblem,
-        gateOverriddenBy: userId,
+        gateOverriddenBy: user.id,
         gateOverrideReason: input.approvalReason.trim(),
         gateOverrideAt: new Date(),
       })
@@ -195,7 +176,7 @@ export async function approveGateOverride(input: {
       .update(gateOverrideRequests)
       .set({
         resolvedAt: new Date(),
-        resolvedBy: userId,
+        resolvedBy: user.id,
         resolution: "approved",
       })
       .where(eq(gateOverrideRequests.id, input.overrideRequestId));
@@ -204,7 +185,7 @@ export async function approveGateOverride(input: {
     await createNotification(db, {
       orgId: profile.orgId,
       recipientId: override.requesterUserId,
-      actorId: userId,
+      actorId: user.id,
       type: "override_resolved",
       requestId: created.id,
       title: "Your override request was approved",
@@ -214,7 +195,7 @@ export async function approveGateOverride(input: {
 
     await db.insert(auditLog).values({
       workspaceId: profile.orgId,
-      actorUserId: userId,
+      actorUserId: user.id,
       eventType: "request.gate_overridden",
       eventData: {
         request_id: created.id,
@@ -226,7 +207,7 @@ export async function approveGateOverride(input: {
     revalidatePath("/dashboard/admin/overrides");
     revalidatePath("/dashboard");
     return { success: true as const, requestId: created.id };
-  });
+  }) as Promise<{ success: true; requestId: string } | { error: string }>;
 }
 
 export async function denyGateOverride(input: {
@@ -237,12 +218,8 @@ export async function denyGateOverride(input: {
     return { error: "Deny reason is required." };
   }
 
-  const userId = await getAuthedUserId();
-  if (!userId) return { error: "Not authenticated" };
-
-  return withUserDb(userId, async (db) => {
-    const [profile] = await db.select().from(profiles).where(eq(profiles.id, userId));
-    if (!profile?.orgId) return { error: "No workspace" };
+  return withAuthContext(async ({ user, profile, db }) => {
+    if (!profile.orgId) return { error: "No workspace" };
 
     const [membership] = await db
       .select({ role: workspaceMembers.role })
@@ -250,7 +227,7 @@ export async function denyGateOverride(input: {
       .where(
         and(
           eq(workspaceMembers.workspaceId, profile.orgId),
-          eq(workspaceMembers.userId, userId),
+          eq(workspaceMembers.userId, user.id),
         ),
       );
     if (!membership || (membership.role !== "owner" && membership.role !== "admin")) {
@@ -273,7 +250,7 @@ export async function denyGateOverride(input: {
       .update(gateOverrideRequests)
       .set({
         resolvedAt: new Date(),
-        resolvedBy: userId,
+        resolvedBy: user.id,
         resolution: "denied",
       })
       .where(eq(gateOverrideRequests.id, input.overrideRequestId));
@@ -283,7 +260,7 @@ export async function denyGateOverride(input: {
     await createNotification(db, {
       orgId: profile.orgId,
       recipientId: override.requesterUserId,
-      actorId: userId,
+      actorId: user.id,
       type: "override_resolved",
       requestId: null,
       title: "Your override request was denied",
@@ -293,7 +270,7 @@ export async function denyGateOverride(input: {
 
     await db.insert(auditLog).values({
       workspaceId: profile.orgId,
-      actorUserId: userId,
+      actorUserId: user.id,
       eventType: "request.gate_override_denied",
       eventData: {
         override_request_id: input.overrideRequestId,
@@ -303,5 +280,5 @@ export async function denyGateOverride(input: {
 
     revalidatePath("/dashboard/admin/overrides");
     return { success: true as const };
-  });
+  }) as Promise<{ success: true } | { error: string }>;
 }

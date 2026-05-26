@@ -68,7 +68,10 @@ describe("requestGateOverride", () => {
       aiClassification: "solution_specific",
       reason: "r",
     });
-    expect(result).toEqual({ error: "Not authenticated" });
+    // withAuthContext returns { error: "Unauthorized", status: 401 } per
+    // lib/auth-context.ts — the action surface to the caller (the form) is
+    // unchanged because both shapes satisfy `"error" in result`.
+    expect(result).toEqual({ error: "Unauthorized", status: 401 });
   });
 });
 
