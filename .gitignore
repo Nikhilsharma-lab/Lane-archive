@@ -15,6 +15,7 @@ e2e/.auth/*
 playwright-report/
 test-results/
 coverage/
+.superpowers/
 
 # Internal working documents — not for public repo
 CLAUDE.local.md
