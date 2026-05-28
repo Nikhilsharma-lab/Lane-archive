@@ -30,6 +30,13 @@ export const profiles = pgTable("profiles", {
   isSample: boolean("is_sample").notNull().default(false),
   seenHints: jsonb("seen_hints").default({}),
   leftAt: timestamp("left_at", { withTimezone: true }),
+  // Phase B.1 — active-org resolution fallback. When the
+  // lane-active-org cookie is absent (logout, device switch,
+  // cookie clear), withAuthContext falls back to this column.
+  // ON DELETE SET NULL: if the referenced workspace is deleted,
+  // this becomes NULL and the next resolveActiveOrgId() call
+  // falls through to the earliest workspace_members row.
+  lastActiveWorkspaceId: uuid("last_active_workspace_id").references(() => workspaces.id, { onDelete: "set null" }),
 });
 
 export type Workspace = typeof workspaces.$inferSelect;
