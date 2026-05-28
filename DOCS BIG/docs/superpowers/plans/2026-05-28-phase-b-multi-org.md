@@ -270,7 +270,7 @@ git commit -m "feat(multi-org): Phase B.3 — create-another-workspace flow + on
 
 ---
 
-## Phase B.4 — Org-isolation audit (~3-5h, biggest variance)
+## Phase B.4 — Org-isolation audit (~5-8h — scope grew at B.1 recon)
 
 Per spec risk #4, the biggest Phase B risk. Most existing code reads `profile.orgId` and queries scoped to that — these continue to work because `profile.orgId` now sources from the active-org cookie (Task 1.3). The audit catches sites that:
 
@@ -278,6 +278,8 @@ Per spec risk #4, the biggest Phase B risk. Most existing code reads `profile.or
 (b) Hold an orgId across a workspace switch in the same browser tab without revalidation (React Query / SWR state)
 (c) Query without an org scope at all (cross-org leak — bugs that hide today because every user has one org)
 (d) Write rows with hardcoded orgId from somewhere stale
+
+**B.1 recon update (2026-05-28):** the original ~3-5h estimate assumed ~50 `profile.orgId` consumers based on a quick grep at plan-write time. The B.1 implementer's actual recon found **215 grep matches across `app/`, `lib/`, and `components/`**. Most are likely safe (pattern (a) and (b) above are dominant; the cookie-resolution shift inherits correctness for those). But Task 4.1's classify-pass cost scales linearly with the consumer count — re-estimating B.4 at **5-8h** (low/high bound expanded; high case assumes ≥1 cross-org leak surface requiring a refactor). Effort table at the bottom of this plan is updated accordingly.
 
 ### Task 4.1 — Grep + classify
 
@@ -474,10 +476,12 @@ All Phase B spec requirements covered.
 | B.1 Active-org resolution | 6 | 5h | 7h |
 | B.2 Workspace switcher UI | 5 | 4h | 6h |
 | B.3 Create-another-workspace flow | 6 | 3h | 4h |
-| B.4 Org-isolation audit | 5 | 3h | 5h |
+| B.4 Org-isolation audit | 5 | 5h | 8h |
 | B.5 Multi-org notification feed | 5 | 2h | 3h |
 | B.6 Docs sync + push | 4 | 30 min | 45 min |
-| **Total** | **31 tasks** | **~17h** | **~25h** |
+| **Total** | **31 tasks** | **~19h** | **~28h** |
+
+**Effort re-estimate note:** B.4's range expanded from 3-5h to 5-8h after the B.1 implementer recon (2026-05-28) found 215 `profile.orgId` grep-matches across the codebase vs the original ~50 estimate. Total range shifted from 17-25h to 19-28h. B.1 actual landed inside the original 5-7h estimate (~1.5h from "Start B.1 now" to "live in production"); other sub-phases' estimates remain unchanged pending their own recon.
 
 Per Phase A precedent, actual will likely come in at 75-90% of high estimate if implementer-subagent pattern continues working cleanly. Add 1-2h buffer for migration apply + audit cycles per sub-phase that ships a migration (B.1 only).
 

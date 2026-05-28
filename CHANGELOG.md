@@ -46,6 +46,28 @@ Test count: 279 baseline → 282 (A.3 added 3) → 275 (A.4 deleted 7 from `test
 
 Follow-ups tracked in ROADMAP parking lot: (a) delete `app/actions/ownership.ts` deprecated wrapper after one release cycle; (b) drop `transfer_workspace_ownership` Postgres RPC + migration 0014 dead-code in a cleanup migration; (c) full rename of `LeaveWorkspace.isOwner` prop → `isBillingContact`; (d) `BillingContactTransfer` dropdown filter to admins-only (server-side gate is the boundary today); (e) `e2e/README.md` stale `ownership-transfer.spec.ts` reference.
 
+### Changed — Phase B.1 of org/roles architecture (active-org resolution foundation)
+
+Migration 0026 + cookie + `withAuthContext` refactor + `setActiveOrg` server action. **No user-visible change yet** — pure foundation for B.2 (workspace switcher UI) and B.3 (create-another-workspace flow). Spec: `DOCS BIG/docs/superpowers/specs/2026-05-27-org-roles-architecture-design.md` (768fdc1). Plan: `DOCS BIG/docs/superpowers/plans/2026-05-28-phase-b-multi-org.md` (`a5470ae`).
+
+Phase B.1 implementer (`f131e8f`) — **Migration 0026**: `profiles.last_active_workspace_id uuid REFERENCES organizations(id) ON DELETE SET NULL`; backfilled to `org_id` for every existing profile via `UPDATE … WHERE org_id IS NOT NULL`; DO-block invariant aborts on any unbackfilled row. drizzle-kit generated the migration cleanly (no manual scaffold needed). 5/5 pgtap regression. Schema column added to `db/schema/users.ts` (where `profiles` lives — plan said `profiles.ts` which doesn't exist; implementer recon caught this).
+
+- `lib/active-org.ts` NEW (~103 LOC): `ACTIVE_ORG_COOKIE = "lane_active_workspace"`, `getActiveOrgFromCookie()`, `setActiveOrgCookie()`, `resolveActiveOrgId()` — 5-priority chain (cookie + membership check → `profile.lastActiveWorkspaceId` → earliest `workspace_members.created_at asc` → legacy `profile.orgId` → null).
+- `lib/auth-context.ts` REWRITTEN: `profile.orgId` now sourced from `resolveActiveOrgId()` chain instead of direct `profiles.org_id` column read; field name preserved stable for **215 downstream consumers** (the plan estimated ~50; B.4 audit scope re-estimated 3-5h → 5-8h on this finding). New `profile.availableWorkspaces: AvailableWorkspace[]` field (stubbed `[]` in B.1; B.2 wires the real query). If `resolveActiveOrgId` returns null → AuthContextError `{error: "Workspace not found", status: 404}` short-circuits before the callback fires.
+- `app/actions/active-org.ts` NEW (~78 LOC): `setActiveOrg({workspaceId}): Promise<{success: true} | {error: string}>`. Mirrors `transferBillingContact` shape exactly. Membership-validates target via RLS-scoped `db`. **Atomicity ordering (post-polish)**: column UPDATE first, then cookie set — if the cookie write fails after the column commits, priority-2 fallback self-heals on next read.
+
+Phase B.1 review polish (`7e03733`) — closes 2 Important + 2 Nit items from spec + code reviewers:
+- **Cookie name drift fix**: implementer prompt mistakenly said `lane-active-org` (hyphens); the plan + spec + Q-B-2 lock all say `lane_active_workspace` (underscores). Renamed across 6 sites — the constant + 5 doc/comment references. Would have broken B.2's switcher silently if not caught.
+- **Atomicity reorder**: shipped order was cookie-then-UPDATE → swapped to UPDATE-then-cookie with inline rationale comment.
+- Test 5 docstring rewrite + TODO(B.2) marker noting the cookie-resolution integration path is deferred to B.2's Playwright e2e (vitest node env has no `cookies()` request context).
+- Priority-4 legacy-branch TODO(post-B.3) marker for removal-trigger documentation.
+
+Migration 0026 was applied to Lane App **before** the push (Studio paste-and-run + 2-column verify query returned `column_exists=true, backfill_complete=true`). No production-impact incident — first time the schema-drift gate fired correctly and caught the apply-first requirement explicitly. CLAUDE.md Part 19 updated with the success narrative; 3rd-instance codification trigger for an automated gate remains armed but not yet fired.
+
+Test count: 275 (Phase A close) → 285 (B.1 added 10 unit tests + 1 integration case extension + 5 pgtap assertions). Vercel deploy: ✅ success at T+96s on `7e03733`. CI: 4 green / 3 red (zero delta from baseline; same Coverage/pg-tap/Playwright pre-existing reds as Phase A push).
+
+Follow-ups tracked: (a) `BillingContactTransfer` admins-only dropdown filter (carried from Phase A); (b) `LeaveWorkspace.isOwner` prop rename (carried from Phase A); (c) priority-4 legacy `profile.orgId` branch removal after B.3 ships and backfill invariant holds across production.
+
 ---
 
 ## 2026-05-26
