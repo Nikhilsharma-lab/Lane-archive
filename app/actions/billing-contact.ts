@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { eq, and } from "drizzle-orm";
 import { workspaceMembers, auditLog } from "@/db/schema";
-import { withAuthContext } from "@/lib/auth-context";
+import { withAuthContext, isAuthContextError } from "@/lib/auth-context";
 
 // Phase A.3 — Billing Contact transfer action.
 //
@@ -37,8 +37,8 @@ export async function transferBillingContact(
     return { error: "Pick the new Billing Contact." };
   }
 
-  return withAuthContext(async ({ user, profile, db }) => {
-    if (!profile.orgId) return { error: "No workspace" };
+  const result = await withAuthContext(async ({ user, profile, db }) => {
+    if (!profile.orgId) return { error: "Workspace not found." };
 
     // Caller must be the current BC.
     const [callerRow] = await db
@@ -78,45 +78,75 @@ export async function transferBillingContact(
     if (!targetRow) {
       return { error: "Target user is not a member of this workspace." };
     }
+    // 'owner' is vestigial per migration 0024 (Phase A.1 promoted every
+    // former owner to admin + dropped 0 owner rows invariant). Accepted
+    // here defensively: if a forgotten/stale 'owner' row exists, treat
+    // it as admin for transfer-target purposes rather than blocking the
+    // BC handoff on a data-hygiene issue. Real cleanup is a separate
+    // migration; this action stays operational.
     if (targetRow.role !== "admin" && targetRow.role !== "owner") {
-      // 'owner' is vestigial but defensive — if a forgotten row exists, treat it as admin.
       return { error: "Billing Contact must be an Admin. Promote them first." };
     }
 
     // Atomic swap: clear all BCs in this workspace, then set the target.
-    // withAuthContext wraps in a transaction so partial-state is impossible.
-    await db
-      .update(workspaceMembers)
-      .set({ isBillingContact: false })
-      .where(
-        and(
-          eq(workspaceMembers.workspaceId, profile.orgId),
-          eq(workspaceMembers.isBillingContact, true),
-        ),
-      );
+    // withAuthContext wraps in a transaction (via withUserDb) so a mid-flow
+    // failure rolls both UPDATEs + the audit INSERT back together.
+    try {
+      await db
+        .update(workspaceMembers)
+        .set({ isBillingContact: false })
+        .where(
+          and(
+            eq(workspaceMembers.workspaceId, profile.orgId),
+            eq(workspaceMembers.isBillingContact, true),
+          ),
+        );
 
-    await db
-      .update(workspaceMembers)
-      .set({ isBillingContact: true })
-      .where(
-        and(
-          eq(workspaceMembers.workspaceId, profile.orgId),
-          eq(workspaceMembers.userId, input.newBillingContactUserId),
-        ),
-      );
+      await db
+        .update(workspaceMembers)
+        .set({ isBillingContact: true })
+        .where(
+          and(
+            eq(workspaceMembers.workspaceId, profile.orgId),
+            eq(workspaceMembers.userId, input.newBillingContactUserId),
+          ),
+        );
 
-    await db.insert(auditLog).values({
-      workspaceId: profile.orgId,
-      actorUserId: user.id,
-      eventType: "billing_contact.transferred",
-      eventData: {
-        from_user_id: user.id,
-        to_user_id: input.newBillingContactUserId,
-      },
-    });
+      await db.insert(auditLog).values({
+        workspaceId: profile.orgId,
+        actorUserId: user.id,
+        eventType: "billing_contact.transferred",
+        eventData: {
+          from_user_id: user.id,
+          to_user_id: input.newBillingContactUserId,
+        },
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error("[transferBillingContact] mutation failed:", {
+        actor_user_id: user.id,
+        workspace_id: profile.orgId,
+        new_bc_user_id: input.newBillingContactUserId,
+        error: msg,
+        timestamp: new Date().toISOString(),
+      });
+      return {
+        error:
+          "Something went wrong transferring Billing Contact. Please try again.",
+      };
+    }
 
     revalidatePath("/settings/workspace");
+    // /settings/billing doesn't exist yet (forward-compat for Phase A.4+ UI
+    // surface). revalidatePath on a non-existent path is a silent no-op.
     revalidatePath("/settings/billing");
     return { success: true as const };
-  }) as Promise<TransferBillingContactResult>;
+  });
+
+  // Unwrap AuthContextError ({ error, status }) → narrow to public union
+  // ({ success: true } | { error: string }). Pattern matches members.ts.
+  if (isAuthContextError(result)) {
+    return { error: result.error };
+  }
+  return result;
 }

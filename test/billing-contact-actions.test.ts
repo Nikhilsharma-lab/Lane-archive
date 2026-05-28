@@ -41,6 +41,8 @@ describe("transferBillingContact — input validation", () => {
   it("returns Unauthorized when not authenticated", async () => {
     mockSupabaseGetUser.mockResolvedValue({ data: { user: null } });
     const result = await transferBillingContact({ newBillingContactUserId: "user-1" });
-    expect(result).toEqual({ error: "Unauthorized", status: 401 });
+    // Action narrows AuthContextError ({ error, status }) → { error: string }
+    // via isAuthContextError unwrap so callers see the public union shape.
+    expect(result).toEqual({ error: "Unauthorized" });
   });
 });
