@@ -89,52 +89,54 @@ export async function transferBillingContact(
       return { error: "Billing Contact must be an Admin. Promote them first." };
     }
 
-    // Atomic swap: clear all BCs in this workspace, then set the target.
+    // Atomic swap: clear all BCs in this workspace, then set the target,
+    // then write the audit row — all three statements committed together.
     //
     // RLS note (migration 0018): workspace_members has SELECT + DELETE
     // policies for the authenticated role but NO UPDATE policy, by design —
     // the table comment expects "INSERT/UPDATE via SECURITY DEFINER RPCs".
-    // Per the Phase A plan we don't introduce a new RPC; we route the two
-    // BC-flag UPDATEs through systemDb (BYPASSRLS) instead. The action-
-    // layer admin + caller-is-BC gates above (which use the RLS-scoped db)
+    // Per the Phase A plan we don't introduce a new RPC; we route the
+    // mutations through systemDb (BYPASSRLS) instead. The action-layer
+    // admin + caller-is-BC gates above (which use the RLS-scoped db)
     // remain the security boundary.
     //
-    // withAuthContext still wraps the outer flow in a transaction, but
-    // systemDb writes commit on their own connection — atomicity across
-    // the BC swap is preserved by sequencing the two UPDATEs in the same
-    // try-block; a mid-flow failure between them logs and surfaces a user-
-    // facing error (no rollback of the first UPDATE — acceptable because
-    // the at-most-one-BC invariant is enforced by application code, not
-    // a unique constraint).
+    // Atomicity: a single `systemDb.transaction(...)` wraps both UPDATEs
+    // AND the audit INSERT, so a failure at any point rolls all three back
+    // together. No "0 BCs in workspace" or "BC swapped but audit lost"
+    // intermediate states are possible. The outer withAuthContext
+    // transaction is unrelated to this commit boundary — it covers only
+    // the RLS-scoped reads above.
     try {
-      await systemDb
-        .update(workspaceMembers)
-        .set({ isBillingContact: false })
-        .where(
-          and(
-            eq(workspaceMembers.workspaceId, profile.orgId),
-            eq(workspaceMembers.isBillingContact, true),
-          ),
-        );
+      await systemDb.transaction(async (tx) => {
+        await tx
+          .update(workspaceMembers)
+          .set({ isBillingContact: false })
+          .where(
+            and(
+              eq(workspaceMembers.workspaceId, profile.orgId),
+              eq(workspaceMembers.isBillingContact, true),
+            ),
+          );
 
-      await systemDb
-        .update(workspaceMembers)
-        .set({ isBillingContact: true })
-        .where(
-          and(
-            eq(workspaceMembers.workspaceId, profile.orgId),
-            eq(workspaceMembers.userId, input.newBillingContactUserId),
-          ),
-        );
+        await tx
+          .update(workspaceMembers)
+          .set({ isBillingContact: true })
+          .where(
+            and(
+              eq(workspaceMembers.workspaceId, profile.orgId),
+              eq(workspaceMembers.userId, input.newBillingContactUserId),
+            ),
+          );
 
-      await db.insert(auditLog).values({
-        workspaceId: profile.orgId,
-        actorUserId: user.id,
-        eventType: "billing_contact.transferred",
-        eventData: {
-          from_user_id: user.id,
-          to_user_id: input.newBillingContactUserId,
-        },
+        await tx.insert(auditLog).values({
+          workspaceId: profile.orgId,
+          actorUserId: user.id,
+          eventType: "billing_contact.transferred",
+          eventData: {
+            from_user_id: user.id,
+            to_user_id: input.newBillingContactUserId,
+          },
+        });
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
