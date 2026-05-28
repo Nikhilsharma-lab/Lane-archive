@@ -166,6 +166,18 @@ A founder who is **Admin + (PM + Designer + Dev)** gets:
 
 Admin's permissions are a superset of any functional role's permissions. So a Member + PM + Designer gets the union of PM and Designer capabilities; an Admin + PM + Designer just has Admin powers (functional roles affect UI surfacing but not permission gates).
 
+### Invite scope (amended 2026-05-27)
+
+The original draft of this spec restricted member invites to Admins only. Per founder amendment 2026-05-27, **any Admin or Member can invite new members**, matching Slack/Notion/Figma conventions. The constraint that closes the privilege-escalation hole:
+
+- **Anyone (Admin + Member, any functional role) can invite at the Member or Guest role.**
+- **Only Admins can invite at the Admin role.** Members inviting at Admin role is a server-side rejection (`role: 'admin' not allowed for caller`). Promotion to Admin happens separately via the "Change permission role" action, which is also Admin-only.
+- **Guests cannot invite anyone.** Guests are external observers with per-request access; they shouldn't be able to expand the workspace.
+
+This means Member X can invite their teammate without bottlenecking on Admin approval — typical case — but cannot escalate that teammate to Admin-level powers. If they want to hand over the keys, they ask an existing Admin to promote.
+
+Billing implication: paid tiers with per-seat pricing should surface the new-seat cost in the invite form so the inviting Member sees what they're committing the org to. (Phase B or C concern; flagged here for awareness.)
+
 ---
 
 ## Multi-org model
@@ -247,7 +259,8 @@ If a user has multiple functional roles, they get the **union** of those rows' p
 |---|---|---|---|---|---|
 | **Org & members** ||||||
 | Create new org (becomes Admin of it) | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Invite new members | ✅ | ❌ | ❌ | ❌ | ❌ |
+| Invite new members at Member or Guest role | ✅ | ✅ | ✅ | ✅ | ❌ |
+| Invite new members at Admin role | ✅ | ❌ | ❌ | ❌ | ❌ |
 | Change another member's permission role | ✅ | ❌ | ❌ | ❌ | ❌ |
 | Change another member's functional roles | ✅ | ❌ | ❌ | ❌ | ❌ |
 | Change own functional roles | ✅ | ✅ | ✅ | ✅ | ❌ |
@@ -414,6 +427,12 @@ Locks down every action in the matrix. Adds the Dev functional role as a label (
 5. **Backwards-compat for currently-shipped UIs.** The Settings → Workspace transfer-ownership UI ships today. Replacing it with transfer-Billing-Contact is a copy + behavior change visible to users. Communicate during deploy.
 
 6. **Onboarding regression test gap.** The functional-role picker is mandatory now; any path that skips it (e.g., recovery flows) needs explicit handling. Test the bootstrap path and the invite-accept path.
+
+7. **Invite scope amendment (2026-05-27).** The spec was amended to allow any Admin or Member to invite new members at the Member/Guest role; only Admins can invite at Admin role. Phase C's permissions-matrix enforcement work picks this up:
+   - `app/actions/invites.ts` `createInvite` action: drop the Admin-only gate; replace with "is org member? AND if role='admin' is caller Admin?".
+   - Invite form UI in `components/team/invite-form.tsx` (currently admin-only render): become member-visible. Admin role option in the role dropdown becomes disabled for non-admin callers with helper text "Only Admins can grant Admin role."
+   - Update e2e/d1-members.spec.ts to cover the new shape (Member can invite at Member role; Member inviting at Admin role gets rejected; existing Admin invite flow stays green).
+   - Estimated additional Phase C scope: ~1-2h on top of the original Phase C estimate.
 
 ---
 
