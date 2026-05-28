@@ -5,6 +5,7 @@ import type { UserDb } from "@/db/user";
 import { withUserDb } from "@/db/user";
 import { createClient } from "@/lib/supabase/server";
 import { resolveActiveOrgId } from "@/lib/active-org";
+import { getUserOrgs } from "@/lib/queries/user-orgs";
 import type { WorkspaceRole } from "@/db/schema";
 
 // Phase B.1 semantic shift (spec: 2026-05-27-org-roles-architecture-design.md):
@@ -80,10 +81,15 @@ export async function withAuthContext<T>(
       return { error: "Workspace not found", status: 404 };
     }
 
-    // TODO(B.2): wire real userOrgs query so the switcher has
-    // something to render. B.1 ships the stub so the type contract
-    // is locked early + downstream B.2 work is a pure-query swap.
-    const availableWorkspaces: AvailableWorkspace[] = [];
+    // Phase B.2 — populated from workspace_members ⨝ organizations.
+    // Source: lib/queries/user-orgs.ts. Empty array means the user
+    // belongs to no workspace (orphaned state; resolveActiveOrgId
+    // would have returned null above, so we never reach here in that
+    // case, but the type still allows []).
+    const availableWorkspaces: AvailableWorkspace[] = await getUserOrgs(
+      user.id,
+      db,
+    );
 
     const profile: AuthContextProfile = {
       ...profileRow,

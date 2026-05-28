@@ -8,6 +8,9 @@ import {
   requests,
   workspaceMembers,
 } from "@/db/schema";
+import { resolveActiveOrgId } from "@/lib/active-org";
+import { getUserOrgs } from "@/lib/queries/user-orgs";
+import type { AvailableWorkspace } from "@/lib/auth-context";
 
 export type ShellRequest = {
   id: string;
@@ -40,6 +43,11 @@ export type DashboardShellData =
       activeCount: number;
       pinnedViews: ShellPinnedView[];
       inboxUnreadCount: number;
+      // Phase B.2 — workspace switcher data. currentOrgId is the
+      // resolved active org (cookie + fallback chain), not the legacy
+      // profile.org_id column.
+      currentOrgId: string;
+      availableWorkspaces: AvailableWorkspace[];
     };
 
 const INACTIVE_STATUSES = new Set(["completed", "shipped"]);
@@ -64,6 +72,23 @@ export async function getDashboardShellData(
     .where(eq(profiles.id, userId));
 
   if (!profile) return { kind: "anonymous" };
+
+  // Phase B.2 — resolve the active workspace via the cookie + fallback
+  // chain (lib/active-org.ts). The remaining queries in this function
+  // still scope by `profile.orgId` (the legacy column) — those consumers
+  // get audited and migrated in Phase B.4. The switcher only needs
+  // `currentOrgId` + `availableWorkspaces` to render correctly; data-
+  // layer alignment is the next phase's work.
+  const activeOrgId = await resolveActiveOrgId({
+    userId,
+    profile: {
+      orgId: profile.orgId,
+      lastActiveWorkspaceId: profile.lastActiveWorkspaceId,
+    },
+    db,
+  });
+  const currentOrgId = activeOrgId ?? profile.orgId;
+  const availableWorkspaces = await getUserOrgs(userId, db);
 
   // Onboarding gate — run before the heavier parallel queries so we can short
   // circuit when the user hasn't finished onboarding.
@@ -175,5 +200,7 @@ export async function getDashboardShellData(
     activeCount,
     pinnedViews,
     inboxUnreadCount,
+    currentOrgId,
+    availableWorkspaces,
   };
 }

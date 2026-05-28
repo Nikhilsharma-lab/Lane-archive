@@ -13,12 +13,13 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 // Real cookie + DB writes are exercised in integration tier (B.1 adds
 // 1 case there for the persisted-column round-trip).
 
-const { mockSupabaseGetUser, mockSetActiveOrgCookie, mockRevalidatePath, mockResolveActiveOrgId } = vi.hoisted(() => {
+const { mockSupabaseGetUser, mockSetActiveOrgCookie, mockRevalidatePath, mockResolveActiveOrgId, mockGetUserOrgs } = vi.hoisted(() => {
   return {
     mockSupabaseGetUser: vi.fn(),
     mockSetActiveOrgCookie: vi.fn(),
     mockRevalidatePath: vi.fn(),
     mockResolveActiveOrgId: vi.fn(),
+    mockGetUserOrgs: vi.fn(),
   };
 });
 
@@ -47,6 +48,13 @@ vi.mock("@/db/schema", () => ({
 vi.mock("@/lib/active-org", () => ({
   setActiveOrgCookie: mockSetActiveOrgCookie,
   resolveActiveOrgId: mockResolveActiveOrgId,
+}));
+// Phase B.2 — withAuthContext now calls getUserOrgs to populate
+// profile.availableWorkspaces. Mock it out: setActiveOrg tests assert the
+// action flow, not the query layer. Real query exercised by integration +
+// e2e tiers.
+vi.mock("@/lib/queries/user-orgs", () => ({
+  getUserOrgs: mockGetUserOrgs,
 }));
 vi.mock("next/cache", () => ({ revalidatePath: mockRevalidatePath }));
 
@@ -89,6 +97,7 @@ describe("setActiveOrg — input validation + branch coverage", () => {
     mockUserDb.update.mockReset();
     mockSupabaseGetUser.mockResolvedValue({ data: { user: TEST_USER } });
     mockResolveActiveOrgId.mockResolvedValue("ws-active");
+    mockGetUserOrgs.mockResolvedValue([]);
   });
 
   it("returns 'Pick a workspace.' on empty workspaceId without touching auth", async () => {

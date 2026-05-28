@@ -180,6 +180,69 @@ export async function createTestWorkspace(
   return { orgId: org.id, ownerId: userId };
 }
 
+// ─── Multi-workspace helpers (Phase B.2) ──────────────────────────────
+
+/**
+ * Adds an existing test user to an additional workspace. Pair with
+ * createTestWorkspace when a test needs the same user to belong to two
+ * (or more) workspaces — e.g. multi-org switcher tests.
+ *
+ * The user must already have a profile row (createTestWorkspace creates
+ * it for the first workspace). This helper does NOT touch the profile,
+ * only inserts a workspace_members row.
+ */
+export async function addUserToWorkspace(opts: {
+  userId: string;
+  workspaceId: string;
+  role?: "owner" | "admin" | "member" | "guest";
+  skipOnboarded?: boolean;
+}): Promise<void> {
+  const role = opts.role ?? "admin";
+  const skipOnboarded = opts.skipOnboarded ?? false;
+  await db.insert(workspaceMembers).values({
+    workspaceId: opts.workspaceId,
+    userId: opts.userId,
+    role,
+    ...(skipOnboarded ? {} : { onboardedAt: new Date() }),
+  });
+}
+
+/**
+ * Creates a second standalone workspace owned by `ownerUserId` (which
+ * may differ from any test user that will be added later via
+ * addUserToWorkspace). Mirrors the org/workspace_members bootstrap that
+ * createTestWorkspace does, minus the profile insert — that profile
+ * already exists from the user's primary workspace.
+ */
+export async function createSecondTestWorkspace(opts: {
+  ownerUserId: string;
+  orgName?: string;
+  structuralRole?: "owner" | "admin" | "member" | "guest";
+}): Promise<{ orgId: string }> {
+  const orgName = opts.orgName ?? `Test Org 2 ${randomSuffix()}`;
+  const slug = `${orgName.toLowerCase().replace(/\s+/g, "-")}-${randomSuffix()}`;
+  const structuralRole = opts.structuralRole ?? "admin";
+
+  const [org] = await db
+    .insert(organizations)
+    .values({
+      name: orgName,
+      slug,
+      ownerUserId: opts.ownerUserId,
+      plan: "free",
+    })
+    .returning({ id: organizations.id });
+
+  await db.insert(workspaceMembers).values({
+    workspaceId: org.id,
+    userId: opts.ownerUserId,
+    role: structuralRole,
+    onboardedAt: new Date(),
+  });
+
+  return { orgId: org.id };
+}
+
 // ─── Invite creation ──────────────────────────────────────────────────
 
 export interface TestInvite {

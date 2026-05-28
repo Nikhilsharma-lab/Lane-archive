@@ -27,6 +27,8 @@ import { logout } from "@/app/actions/auth";
 import { useSidebarData } from "@/hooks/use-sidebar-data";
 import { TeamSection } from "@/components/nav/team-section";
 import { NavBadge } from "@/components/nav/badge";
+import { WorkspaceSwitcher } from "@/components/shell/workspace-switcher";
+import type { AvailableWorkspace } from "@/lib/auth-context";
 
 import {
   Sidebar as ShadcnSidebar,
@@ -64,6 +66,12 @@ interface Props {
   orgPlan: string;
   activeCount: number;
   inboxUnreadCount?: number;
+  // Phase B.2 — workspace switcher data (resolved server-side in the
+  // dashboard layout from withAuthContext.profile). currentOrgId may be
+  // null in transient pre-bootstrap states; the switcher's solo branch
+  // covers the empty-array case.
+  currentOrgId?: string | null;
+  availableWorkspaces?: AvailableWorkspace[];
 }
 
 // ── Nav Config ──────────────────────────────────────────────────────────────
@@ -87,6 +95,8 @@ export function Sidebar({
   orgPlan,
   activeCount,
   inboxUnreadCount,
+  currentOrgId,
+  availableWorkspaces,
 }: Props) {
   const pathname = usePathname();
   const { resolvedTheme, setTheme } = useTheme();
@@ -185,6 +195,15 @@ export function Sidebar({
             </DropdownMenu>
           </SidebarMenuItem>
         </SidebarMenu>
+
+        {/* Phase B.2 — workspace switcher (multi-org users only; solo
+            workspace users see a static label that matches the prior shape) */}
+        {currentOrgId && availableWorkspaces ? (
+          <WorkspaceSwitcher
+            currentOrgId={currentOrgId}
+            workspaces={availableWorkspaces}
+          />
+        ) : null}
 
         {/* Search */}
         <SidebarMenu>

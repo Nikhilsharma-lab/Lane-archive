@@ -63,6 +63,8 @@ export default async function DashboardLayout({
   const activeCount = isReady ? shell.activeCount : 0;
   const inboxUnreadCount = isReady ? shell.inboxUnreadCount : 0;
   const isTestUser = isReady && shell.isTestUser;
+  const currentOrgId = isReady ? shell.currentOrgId : null;
+  const availableWorkspaces = isReady ? shell.availableWorkspaces : [];
 
   return (
     <RequestsProvider requests={requests}>
@@ -79,6 +81,8 @@ export default async function DashboardLayout({
             orgPlan={orgPlan}
             activeCount={activeCount}
             inboxUnreadCount={inboxUnreadCount}
+            currentOrgId={currentOrgId}
+            availableWorkspaces={availableWorkspaces}
           />
           <SidebarInset>{children}</SidebarInset>
           <Suspense>
