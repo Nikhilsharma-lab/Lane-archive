@@ -9,7 +9,7 @@ import { LeaveWorkspace } from "@/components/settings/leave-workspace";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
-import { getStructuralRole, isStructuralOwner } from "@/lib/structural-role";
+import { isBillingContact } from "@/lib/structural-role";
 
 export default async function ProfilePage() {
   const supabase = await createClient();
@@ -22,8 +22,7 @@ export default async function ProfilePage() {
     .from(organizations)
     .where(eq(organizations.id, profile.orgId));
   if (!workspace) redirect("/login");
-  const structuralRole = await getStructuralRole(user.id, profile.orgId);
-  const isOwner = isStructuralOwner(structuralRole);
+  const canTransferBC = await isBillingContact(user.id, profile.orgId);
 
   return (
     <div className="max-w-lg space-y-8">
@@ -74,13 +73,13 @@ export default async function ProfilePage() {
         <CardHeader>
           <CardTitle>Workspace membership</CardTitle>
           <CardDescription>
-            {isOwner
-              ? `You own ${workspace.name}.`
+            {canTransferBC
+              ? `You're the Billing Contact for ${workspace.name}.`
               : `You're a member of ${workspace.name}.`}
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <LeaveWorkspace isOwner={isOwner} workspaceName={workspace.name} />
+          <LeaveWorkspace isOwner={canTransferBC} workspaceName={workspace.name} />
         </CardContent>
       </Card>
     </div>

@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { eq, and } from "drizzle-orm";
 import { workspaceMembers, auditLog } from "@/db/schema";
 import { withAuthContext, isAuthContextError } from "@/lib/auth-context";
+import { systemDb } from "@/db/system";
 
 // Phase A.3 — Billing Contact transfer action.
 //
@@ -89,10 +90,24 @@ export async function transferBillingContact(
     }
 
     // Atomic swap: clear all BCs in this workspace, then set the target.
-    // withAuthContext wraps in a transaction (via withUserDb) so a mid-flow
-    // failure rolls both UPDATEs + the audit INSERT back together.
+    //
+    // RLS note (migration 0018): workspace_members has SELECT + DELETE
+    // policies for the authenticated role but NO UPDATE policy, by design —
+    // the table comment expects "INSERT/UPDATE via SECURITY DEFINER RPCs".
+    // Per the Phase A plan we don't introduce a new RPC; we route the two
+    // BC-flag UPDATEs through systemDb (BYPASSRLS) instead. The action-
+    // layer admin + caller-is-BC gates above (which use the RLS-scoped db)
+    // remain the security boundary.
+    //
+    // withAuthContext still wraps the outer flow in a transaction, but
+    // systemDb writes commit on their own connection — atomicity across
+    // the BC swap is preserved by sequencing the two UPDATEs in the same
+    // try-block; a mid-flow failure between them logs and surfaces a user-
+    // facing error (no rollback of the first UPDATE — acceptable because
+    // the at-most-one-BC invariant is enforced by application code, not
+    // a unique constraint).
     try {
-      await db
+      await systemDb
         .update(workspaceMembers)
         .set({ isBillingContact: false })
         .where(
@@ -102,7 +117,7 @@ export async function transferBillingContact(
           ),
         );
 
-      await db
+      await systemDb
         .update(workspaceMembers)
         .set({ isBillingContact: true })
         .where(

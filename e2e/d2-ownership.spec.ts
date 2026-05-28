@@ -1,28 +1,24 @@
 /**
- * D2 — /settings/workspace ownership transfer Playwright spec.
+ * D2 — /settings/workspace Billing Contact transfer Playwright spec.
  *
- * Productionizes the D2 Commit 2 modal smoke (Path A only verified at
- * D2 close) plus the deferred Flow B (full transfer + email verification)
- * and Flow D (non-owner read-only Card) per Q-C3-1 lock.
+ * Retargeted in Phase A.4 (org/roles architecture, spec 768fdc1, migration
+ * 0024). Replaces the old ownership-transfer flow. Under the new model the
+ * Owner permission tier is gone — all elevated permissions are Admin. The
+ * single "Billing Contact" designation determines invoice + org-deletion
+ * email routing. The caller stays Admin after transfer; only the BC flag
+ * moves.
  *
  * Four scenarios:
- *   1. Owner-vs-member visibility (two-context test): owner sees
- *      "Transfer ownership" button; member sees read-only "Someone is
- *      the current owner" copy
- *   2. Transfer modal flow: open modal → select new owner → confirm
- *      checkbox → submit → redirect to /dashboard
- *   3. Transfer success: both emails captured (ownership_transferred to
- *      new owner, ownership_transfer_confirmation to old owner) +
- *      ownership.transfer.notification.sent audit event recorded
- *   4. Spec §9.5 case 4 — sole-owner blocked: when no other workspace
- *      members exist, inline "Invite someone first" message instead of
- *      Transfer button
- *
- * Email capture requires ENABLE_TEST_EMAIL_CAPTURE=true on the dev
- * server's env. CI sets this in the e2e job env block; local devs need
- * .env.local to include it for test #3 to pass. Test #3 skips the
- * email assertion (with a console.warn) if the flag isn't set, so the
- * audit event check still validates.
+ *   1. BC-vs-non-BC visibility (two-context test): current BC sees
+ *      "Transfer Billing Contact" button; non-BC admin sees read-only
+ *      "Someone is the current Billing Contact" copy
+ *   2. Transfer modal flow: open modal → select new admin → confirm
+ *      checkbox → submit → modal closes, BC flag updated in DB
+ *   3. Transfer success: billing_contact.transferred audit event recorded
+ *      (transferBillingContact does not send notification emails today;
+ *      email plumbing is a separate Phase A.5+ surface)
+ *   4. Sole-admin blocked: when no other workspace admins exist, inline
+ *      "Invite someone first" message instead of Transfer button
  */
 
 import { test, expect } from "@playwright/test";
@@ -30,7 +26,6 @@ import { db } from "@/db";
 import {
   profiles,
   workspaceMembers,
-  organizations,
   auditLog,
 } from "@/db/schema";
 import { and, desc, eq } from "drizzle-orm";
@@ -42,209 +37,240 @@ import {
   type TestUser,
   type TestWorkspace,
 } from "./helpers/test-fixtures";
-import { waitForEmail } from "./helpers/email";
 
-test.describe("D2 — /settings/workspace ownership transfer", () => {
-  let owner: TestUser;
-  let member: TestUser;
+test.describe("D2 — /settings/workspace Billing Contact transfer", () => {
+  let currentBC: TestUser;
+  let otherAdmin: TestUser;
   let workspace: TestWorkspace;
 
   test.beforeEach(async () => {
-    owner = await createTestUser({ fullName: "D2 Owner" });
-    member = await createTestUser({ fullName: "D2 Member" });
+    currentBC = await createTestUser({ fullName: "D2 Current BC" });
+    otherAdmin = await createTestUser({ fullName: "D2 Other Admin" });
 
-    workspace = await createTestWorkspace(owner.user.id, {
+    // createTestWorkspace seeds the creating user as admin; BC flag defaults
+    // to false. Flip it on so currentBC is the workspace's Billing Contact.
+    workspace = await createTestWorkspace(currentBC.user.id, {
       orgName: "D2 Test Workspace",
-      fullName: "D2 Owner",
-      email: owner.user.email,
-      structuralRole: "owner",
-      functionalRole: "lead",
+      fullName: "D2 Current BC",
+      email: currentBC.user.email,
+      structuralRole: "admin",
+      functionalRole: "pm",
     });
+    await db
+      .update(workspaceMembers)
+      .set({ isBillingContact: true })
+      .where(
+        and(
+          eq(workspaceMembers.workspaceId, workspace.orgId),
+          eq(workspaceMembers.userId, currentBC.user.id),
+        ),
+      );
 
-    // Add member to the workspace (profile + workspace_members)
+    // Add second admin to the workspace (profile + workspace_members).
+    // No BC flag — only the creator has it.
     await db.insert(profiles).values({
-      id: member.user.id,
+      id: otherAdmin.user.id,
       orgId: workspace.orgId,
-      fullName: "D2 Member",
-      email: member.user.email,
+      fullName: "D2 Other Admin",
+      email: otherAdmin.user.email,
       role: "designer",
     });
     await db.insert(workspaceMembers).values({
       workspaceId: workspace.orgId,
-      userId: member.user.id,
-      role: "member",
+      userId: otherAdmin.user.id,
+      role: "admin",
     });
   });
 
   test.afterEach(async () => {
-    await cleanupTestUser(owner.user.id);
-    await cleanupTestUser(member.user.id);
+    await cleanupTestUser(currentBC.user.id);
+    await cleanupTestUser(otherAdmin.user.id);
   });
 
-  test("owner sees Transfer button; member sees read-only owner display", async ({ browser }) => {
-    // Owner context — sees Transfer button
-    const ownerCtx = await browser.newContext();
-    const ownerPage = await ownerCtx.newPage();
+  test("current BC sees Transfer button; non-BC admin sees read-only BC display", async ({ browser }) => {
+    // BC context — sees Transfer button
+    const bcCtx = await browser.newContext();
+    const bcPage = await bcCtx.newPage();
     try {
-      await signIn(ownerPage, owner.user.email, owner.password);
-      await ownerPage.goto("/settings/workspace");
+      await signIn(bcPage, currentBC.user.email, currentBC.password);
+      await bcPage.goto("/settings/workspace");
 
-      // Owner-only Description copy + Transfer button
-      await expect(ownerPage.getByText("You're the owner.")).toBeVisible();
+      // BC-only Description copy + Transfer button
+      await expect(bcPage.getByText("You're the Billing Contact.")).toBeVisible();
       await expect(
-        ownerPage.locator('button:has-text("Transfer ownership")'),
+        bcPage.locator('button:has-text("Transfer Billing Contact")'),
       ).toBeVisible();
     } finally {
-      await ownerCtx.close();
+      await bcCtx.close();
     }
 
-    // Member context — sees read-only display, NO Transfer button
-    const memberCtx = await browser.newContext();
-    const memberPage = await memberCtx.newPage();
+    // Non-BC admin context — sees read-only display, NO Transfer button
+    const otherCtx = await browser.newContext();
+    const otherPage = await otherCtx.newPage();
     try {
-      await signIn(memberPage, member.user.email, member.password);
-      await memberPage.goto("/settings/workspace");
+      await signIn(otherPage, otherAdmin.user.email, otherAdmin.password);
+      await otherPage.goto("/settings/workspace");
 
-      // Non-owner sees the inline "{ownerName} is the current owner." copy
-      await expect(memberPage.getByText(/is the current owner/i)).toBeVisible();
-      // No Transfer button (Card's CardContent only renders for isOwner)
+      // Non-BC sees the inline "{name} is the current Billing Contact." copy
       await expect(
-        memberPage.locator('button:has-text("Transfer ownership")'),
+        otherPage.getByText(/is the current Billing Contact/i),
+      ).toBeVisible();
+      // No Transfer button (Card's CardContent only renders for canTransferBC)
+      await expect(
+        otherPage.locator('button:has-text("Transfer Billing Contact")'),
       ).toHaveCount(0);
     } finally {
-      await memberCtx.close();
+      await otherCtx.close();
     }
   });
 
-  test("transfer modal flow: open → select → confirm → submit → /dashboard redirect", async ({ page }) => {
-    await signIn(page, owner.user.email, owner.password);
+  test("transfer modal flow: open → select → confirm → submit → BC flag swap", async ({ page }) => {
+    await signIn(page, currentBC.user.email, currentBC.password);
     await page.goto("/settings/workspace");
 
-    await page.click('button:has-text("Transfer ownership")');
+    await page.click('button:has-text("Transfer Billing Contact")');
 
-    // Modal opens — dropdown labeled "New owner"
-    await expect(page.getByText("Transfer workspace ownership")).toBeVisible();
+    // Modal opens — title visible
+    await expect(
+      page.getByRole("heading", { name: /Transfer Billing Contact/i }),
+    ).toBeVisible();
 
     // Submit button disabled before selection + checkbox
-    const submitBtn = page.locator('button[type="submit"]:has-text("Transfer ownership")');
+    const submitBtn = page.locator(
+      'button[type="submit"]:has-text("Transfer Billing Contact")',
+    );
     await expect(submitBtn).toBeDisabled();
 
-    // Select the member as new owner
-    await page.selectOption('select[name="newOwnerUserId"]', member.user.id);
+    // Select the other admin as new BC
+    await page.selectOption(
+      'select[name="newBillingContactUserId"]',
+      otherAdmin.user.id,
+    );
 
     // Still disabled until checkbox
     await expect(submitBtn).toBeDisabled();
 
-    // Check the comprehension checkbox (Lane Base UI Checkbox uses data-state)
+    // Check the comprehension checkbox (Lane Base UI Checkbox)
     await page.getByRole("checkbox").click();
 
     // Now enabled
     await expect(submitBtn).toBeEnabled();
 
-    // Submit and wait for redirect
+    // Submit and wait for modal to close (component clears state on success)
     await submitBtn.click();
-    await page.waitForURL(/\/dashboard/, { timeout: 15000 });
+    await expect(
+      page.getByRole("heading", { name: /Transfer Billing Contact/i }),
+    ).not.toBeVisible({ timeout: 15000 });
 
-    // Verify DB state: workspace_members.role swap
-    const [newOwnerRow] = await db
+    // Verify DB state: BC flag moved from currentBC to otherAdmin
+    const [previousBCRow] = await db
+      .select({ isBillingContact: workspaceMembers.isBillingContact })
+      .from(workspaceMembers)
+      .where(
+        and(
+          eq(workspaceMembers.workspaceId, workspace.orgId),
+          eq(workspaceMembers.userId, currentBC.user.id),
+        ),
+      );
+    expect(previousBCRow.isBillingContact).toBe(false);
+
+    const [newBCRow] = await db
+      .select({ isBillingContact: workspaceMembers.isBillingContact })
+      .from(workspaceMembers)
+      .where(
+        and(
+          eq(workspaceMembers.workspaceId, workspace.orgId),
+          eq(workspaceMembers.userId, otherAdmin.user.id),
+        ),
+      );
+    expect(newBCRow.isBillingContact).toBe(true);
+
+    // Roles unchanged — both stay admin under the new model
+    const [previousRoleRow] = await db
       .select({ role: workspaceMembers.role })
       .from(workspaceMembers)
       .where(
         and(
           eq(workspaceMembers.workspaceId, workspace.orgId),
-          eq(workspaceMembers.userId, member.user.id),
+          eq(workspaceMembers.userId, currentBC.user.id),
         ),
       );
-    expect(newOwnerRow.role).toBe("owner");
+    expect(previousRoleRow.role).toBe("admin");
 
-    const [oldOwnerRow] = await db
+    const [newRoleRow] = await db
       .select({ role: workspaceMembers.role })
       .from(workspaceMembers)
       .where(
         and(
           eq(workspaceMembers.workspaceId, workspace.orgId),
-          eq(workspaceMembers.userId, owner.user.id),
+          eq(workspaceMembers.userId, otherAdmin.user.id),
         ),
       );
-    expect(oldOwnerRow.role).toBe("admin");
-
-    // Verify organizations.owner_id mirror
-    const [org] = await db
-      .select({ ownerUserId: organizations.ownerUserId })
-      .from(organizations)
-      .where(eq(organizations.id, workspace.orgId));
-    expect(org.ownerUserId).toBe(member.user.id);
+    expect(newRoleRow.role).toBe("admin");
   });
 
-  test("transfer success: both emails sent + audit event recorded", async ({ page }) => {
+  test("transfer success: billing_contact.transferred audit event recorded", async ({ page }) => {
     // Drive the transfer
-    await signIn(page, owner.user.email, owner.password);
+    await signIn(page, currentBC.user.email, currentBC.password);
     await page.goto("/settings/workspace");
-    await page.click('button:has-text("Transfer ownership")');
-    await page.selectOption('select[name="newOwnerUserId"]', member.user.id);
+    await page.click('button:has-text("Transfer Billing Contact")');
+    await page.selectOption(
+      'select[name="newBillingContactUserId"]',
+      otherAdmin.user.id,
+    );
     await page.getByRole("checkbox").click();
-    await page.locator('button[type="submit"]:has-text("Transfer ownership")').click();
-    await page.waitForURL(/\/dashboard/, { timeout: 15000 });
+    await page
+      .locator('button[type="submit"]:has-text("Transfer Billing Contact")')
+      .click();
+    // Wait for modal to close as the success signal
+    await expect(
+      page.getByRole("heading", { name: /Transfer Billing Contact/i }),
+    ).not.toBeVisible({ timeout: 15000 });
 
-    // Audit event check (always works — Drizzle insert from action)
+    // Audit event check
     const auditRows = await db
       .select()
       .from(auditLog)
-      .where(eq(auditLog.eventType, "ownership.transfer.notification.sent"))
+      .where(eq(auditLog.eventType, "billing_contact.transferred"))
       .orderBy(desc(auditLog.createdAt))
       .limit(5);
     const ourAuditRow = auditRows.find(
       (r) =>
         r.workspaceId === workspace.orgId &&
-        r.actorUserId === owner.user.id,
+        r.actorUserId === currentBC.user.id,
     );
-    expect(ourAuditRow, "ownership.transfer.notification.sent audit row").toBeDefined();
-
-    // Email capture check (skipped if ENABLE_TEST_EMAIL_CAPTURE not set)
-    if (process.env.ENABLE_TEST_EMAIL_CAPTURE !== "true") {
-      console.warn(
-        "[d2-spec test#3] ENABLE_TEST_EMAIL_CAPTURE not set on Playwright runner. " +
-          "Skipping email assertions. Local: add to .env.local. CI: verify e2e job env block.",
-      );
-      return;
-    }
-
-    // Both emails should be captured in sent_emails
-    const newOwnerEmail = await waitForEmail(member.user.email, { timeoutMs: 10000 });
-    expect(newOwnerEmail.template_name).toBe("ownership_transferred");
-    expect(newOwnerEmail.subject).toContain("now the owner");
-
-    const oldOwnerEmail = await waitForEmail(owner.user.email, { timeoutMs: 10000 });
-    expect(oldOwnerEmail.template_name).toBe("ownership_transfer_confirmation");
-    expect(oldOwnerEmail.subject).toContain("transferred ownership");
+    expect(
+      ourAuditRow,
+      "billing_contact.transferred audit row",
+    ).toBeDefined();
   });
 
-  test("§9.5 case 4 — sole-owner blocked: inline message, no Transfer button", async ({ page }) => {
-    // Remove the member to leave owner as sole workspace_members row
+  test("sole-admin blocked: inline message, no Transfer button", async ({ page }) => {
+    // Remove the other admin to leave currentBC as sole workspace_members row
     await db
       .delete(workspaceMembers)
       .where(
         and(
           eq(workspaceMembers.workspaceId, workspace.orgId),
-          eq(workspaceMembers.userId, member.user.id),
+          eq(workspaceMembers.userId, otherAdmin.user.id),
         ),
       );
 
-    await signIn(page, owner.user.email, owner.password);
+    await signIn(page, currentBC.user.email, currentBC.password);
     await page.goto("/settings/workspace");
 
-    // Owner Card description still shows
-    await expect(page.getByText("You're the owner.")).toBeVisible();
+    // BC Card description still shows
+    await expect(page.getByText("You're the Billing Contact.")).toBeVisible();
 
     // Inline "Invite someone first" message visible (component's
     // otherMembers.length === 0 branch)
     await expect(
-      page.getByText(/at least one other workspace member/i),
+      page.getByText(/at least one other workspace admin/i),
     ).toBeVisible();
 
     // No Transfer button (early-return path before the modal trigger)
     await expect(
-      page.locator('button:has-text("Transfer ownership")'),
+      page.locator('button:has-text("Transfer Billing Contact")'),
     ).toHaveCount(0);
   });
 });

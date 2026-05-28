@@ -5,16 +5,20 @@ import { and, eq } from "drizzle-orm";
 
 // Structural role lookup for workspace permission gates.
 //
-// Functional role (profiles.role: pm/designer/developer/lead/admin) is
-// metadata about job function. Structural role (workspace_members.role:
-// owner/admin/member/guest) is the source of truth for workspace
-// permissions. Reading profile.role for permission gates is an enum-overlap
-// bug that breaks the moment a workspace owner has a non-admin functional
-// role — and in practice every owner whose job is "designer" or "PM" has
-// exactly that mismatch.
+// Functional roles (user_functional_tags.tag: pm/designer/developer) describe
+// what kind of work a person does — independent of permission. Structural
+// roles (workspace_members.role: admin/member/guest) are the source of truth
+// for workspace permission gates.
 //
-// Use this helper for: sidebar visibility, page-level redirects, form mode
+// 'owner' is a vestigial enum value retained for backward-compat (Phase A
+// of the org/roles architecture, spec 768fdc1, collapsed the Owner tier into
+// Admin via migration 0024). No row should have role='owner' after the
+// migration; the helpers still tolerate it defensively in case a forgotten
+// row exists.
+//
+// Use these helpers for: sidebar visibility, page-level redirects, form mode
 // gating (read-only vs editable), child component capability props.
+
 export async function getStructuralRole(
   userId: string,
   orgId: string,
@@ -32,9 +36,25 @@ export async function getStructuralRole(
 }
 
 export function isStructuralAdmin(role: WorkspaceRole | null): boolean {
+  // 'owner' defensively included; no rows should have this value post-migration 0024.
   return role === "owner" || role === "admin";
 }
 
-export function isStructuralOwner(role: WorkspaceRole | null): boolean {
-  return role === "owner";
+// Replaces the old isStructuralOwner. Billing Contact is a per-user flag on
+// workspace_members, not a role tier. Use this for: "Transfer BC" UI gating,
+// org-deletion confirmation email routing, Stripe invoice attribution.
+export async function isBillingContact(
+  userId: string,
+  orgId: string,
+): Promise<boolean> {
+  const [row] = await db
+    .select({ flag: workspaceMembers.isBillingContact })
+    .from(workspaceMembers)
+    .where(
+      and(
+        eq(workspaceMembers.workspaceId, orgId),
+        eq(workspaceMembers.userId, userId),
+      ),
+    );
+  return row?.flag ?? false;
 }

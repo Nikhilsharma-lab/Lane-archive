@@ -5,8 +5,8 @@ import { profiles, organizations, workspaceMembers } from "@/db/schema";
 import { eq, and, ne, isNull } from "drizzle-orm";
 import { WorkspaceForm } from "@/components/settings/workspace-form";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import { getStructuralRole, isStructuralAdmin, isStructuralOwner } from "@/lib/structural-role";
-import { OwnershipTransfer } from "@/components/settings/ownership-transfer";
+import { getStructuralRole, isStructuralAdmin, isBillingContact } from "@/lib/structural-role";
+import { BillingContactTransfer } from "@/components/settings/billing-contact-transfer";
 
 export default async function WorkspacePage() {
   const supabase = await createClient();
@@ -18,7 +18,7 @@ export default async function WorkspacePage() {
   if (!org) redirect("/login");
   const structuralRole = await getStructuralRole(user.id, profile.orgId);
   const isAdmin = isStructuralAdmin(structuralRole);
-  const isOwner = isStructuralOwner(structuralRole);
+  const canTransferBC = await isBillingContact(user.id, profile.orgId);
 
   const otherMembers = await db
     .select({
@@ -36,14 +36,14 @@ export default async function WorkspacePage() {
       ),
     );
 
-  const [currentOwner] = await db
+  const [currentBillingContact] = await db
     .select({ fullName: profiles.fullName })
     .from(workspaceMembers)
     .innerJoin(profiles, eq(workspaceMembers.userId, profiles.id))
     .where(
       and(
         eq(workspaceMembers.workspaceId, profile.orgId),
-        eq(workspaceMembers.role, "owner"),
+        eq(workspaceMembers.isBillingContact, true),
       ),
     );
 
@@ -68,18 +68,18 @@ export default async function WorkspacePage() {
       </Card>
       <Card>
         <CardHeader>
-          <CardTitle>Workspace ownership</CardTitle>
+          <CardTitle>Billing Contact</CardTitle>
           <CardDescription>
-            {isOwner
-              ? "You're the owner. Transfer ownership to another member if you're stepping down."
-              : `${currentOwner?.fullName ?? "Someone"} is the current owner.`}
+            {canTransferBC
+              ? "You're the Billing Contact. Stripe invoices and org-deletion confirmation emails go to you. Transfer this designation to another admin if you're stepping down."
+              : `${currentBillingContact?.fullName ?? "Someone"} is the current Billing Contact.`}
           </CardDescription>
         </CardHeader>
-        {isOwner && (
+        {canTransferBC && (
           <CardContent>
-            <OwnershipTransfer
+            <BillingContactTransfer
               otherMembers={otherMembers}
-              isOwner={isOwner}
+              canTransferBC={canTransferBC}
               workspaceName={org.name}
             />
           </CardContent>
