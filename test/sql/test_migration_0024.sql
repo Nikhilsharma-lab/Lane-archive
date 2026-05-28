@@ -5,9 +5,12 @@ SELECT plan(8);
 SELECT has_column('workspace_members', 'is_billing_contact');
 
 -- Column is boolean NOT NULL with default false
+-- (col_default_is rendering varies across PG versions for booleans —
+-- 'false' vs 'false::boolean' vs '''false''' — so we use col_has_default +
+-- a behavioral check that the default actually inserts as false.)
 SELECT col_type_is('workspace_members', 'is_billing_contact', 'boolean');
 SELECT col_not_null('workspace_members', 'is_billing_contact');
-SELECT col_default_is('workspace_members', 'is_billing_contact', 'false');
+SELECT col_has_default('workspace_members', 'is_billing_contact');
 
 -- After migration, no rows should have role='owner' (post-collapse invariant)
 SELECT is(
