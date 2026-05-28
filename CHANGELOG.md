@@ -7,6 +7,36 @@ All notable changes are documented here. Update this file with every PR before m
 
 ---
 
+## 2026-05-28
+
+### Changed — Phase A of org/roles architecture (role collapse + Billing Contact)
+
+Migrations 0024 + 0025 + action/component renames. **No user-visible new features** — pure foundation for Phases B + C. Spec: `DOCS BIG/docs/superpowers/specs/2026-05-27-org-roles-architecture-design.md` (768fdc1). Plan: `DOCS BIG/docs/superpowers/plans/2026-05-27-phase-a-role-collapse.md` (57994fa).
+
+Phase A.1 (`3920917`) — **Migration 0024**: `workspace_members` gains `is_billing_contact boolean NOT NULL DEFAULT false`; former owner rows backfilled as `is_billing_contact = true`; role collapsed via `UPDATE workspace_members SET role = 'admin' WHERE role = 'owner'`. Vestigial 'owner' enum value preserved (Postgres `ALTER TYPE DROP VALUE` is unsafe; harmless when no rows use it; defended by DO-block invariant that aborts the migration if any 'owner' rows survive). 8/8 pgtap regression. Review polish at `3502d52` (use `col_has_default` for boolean default compatibility across PG versions).
+
+Phase A.2 (`db15fb8`) — **Migration 0025**: `user_functional_tags` collapsed from 5 tag values to 3 (dropped `design_head` + `lead_designer`). Dedupe DELETE pass first to clear PK conflicts before the UPDATE remap (`design_head` → `pm`; `lead_designer` → `designer`). CHECK constraint narrowed to `('pm', 'designer', 'developer')`. DO-block invariant aborts on any surviving stale values. 5/5 pgtap regression. Onboarding picker text + helper copy aligned at `9951a70` (helper text said "Design Head" before).
+
+Phase A.3 (`aaf6c92` + `f275e4d`) — **`app/actions/billing-contact.ts` NEW**: `transferBillingContact({ newBillingContactUserId })` server action. Caller-must-be-BC + target-must-be-Admin + same-workspace gates; atomic clear-then-set on the BC flag + audit row (`billing_contact.transferred`). 3 input-validation unit tests. Review polish at `f275e4d`: narrowed `AuthContextError` shape via `isAuthContextError` (replaces unsound `as` cast); wrapped mutations in `try/catch` with rich-payload `console.error`.
+
+Phase A.4 (`07b62ea` + `fe8121b`) — refactor + UI swap:
+- `app/actions/ownership.ts`: rewritten as 3-line deprecated wrapper delegating to `transferBillingContact`; the old `transfer_workspace_ownership` Postgres RPC (migration 0014) is no longer called from app code (stays in production as dead code; cleanup migration is a follow-up).
+- `lib/structural-role.ts`: removed `isStructuralOwner`; added `isBillingContact(userId, orgId)` async helper. `isStructuralAdmin` defensively still accepts `'owner'` enum value.
+- `components/settings/billing-contact-transfer.tsx` NEW (replaces `ownership-transfer.tsx`, which was `git rm`'d). "Demote me to..." dropdown removed; under the new model the caller stays admin.
+- `app/(settings)/settings/{workspace,profile}/page.tsx`: consumer refactors. Both use the new `isBillingContact` helper; local var renamed `isOwner` → `canTransferBC`.
+- `e2e/d2-ownership.spec.ts`: retargeted to BC-transfer flow (4/4 green). DB assertions check the `is_billing_contact` flag instead of role demotion.
+- `test/ownership-actions.test.ts` DELETED (7 tests). All exercised the old RPC-call behavior that the new 3-line wrapper no longer performs; `transferBillingContact` has its own input-validation suite + the e2e covers the live path.
+- **RLS architectural decision** (folded into A.4 after e2e #2 caught the issue): `transferBillingContact`'s two `workspace_members` UPDATEs route through `systemDb` (BYPASSRLS) because migration 0018 enables RLS on the table with SELECT + DELETE policies but no UPDATE policy by design (table comment expects "INSERT/UPDATE via SECURITY DEFINER RPCs"). The plan forbids new RPCs; `systemDb` is the documented Lane escape hatch with precedent at `app/actions/published-views.ts` + `app/actions/activity-log.ts`. Action-layer admin + caller-is-BC gates above the writes (which use the RLS-scoped `db`) remain the security boundary. Review polish at `fe8121b`: wrapped both UPDATEs + the audit INSERT in a single `systemDb.transaction(...)` for true atomicity (the prior 3-statement sequencing had two real failure windows: 0-BC orphan on UPDATE-#2 fail; audit-loss on INSERT throw after both UPDATEs commit).
+- Review polish at `fe8121b` also fixed stale "You're the workspace owner. Transfer ownership before leaving." copy in `components/settings/leave-workspace.tsx` to BC-aware vocabulary; the `isOwner` prop is preserved for one release cycle with a `TODO(A.5)` marker for the eventual rename.
+
+Phase A.5 (this commit) — docs sync. CLAUDE.md Part 19 "Role enums" sub-section rewritten to document 3 coexisting enums + 1 boolean BC flag.
+
+Test count: 279 baseline → 282 (A.3 added 3) → 275 (A.4 deleted 7 from `test/ownership-actions.test.ts`; net delta −4 across the arc). Pgtap: 79 baseline + 8 (A.1) + 5 (A.2) = 92.
+
+Follow-ups tracked in ROADMAP parking lot: (a) delete `app/actions/ownership.ts` deprecated wrapper after one release cycle; (b) drop `transfer_workspace_ownership` Postgres RPC + migration 0014 dead-code in a cleanup migration; (c) full rename of `LeaveWorkspace.isOwner` prop → `isBillingContact`; (d) `BillingContactTransfer` dropdown filter to admins-only (server-side gate is the boundary today); (e) `e2e/README.md` stale `ownership-transfer.spec.ts` reference.
+
+---
+
 ## 2026-05-26
 
 ### Changed — Intake gate amendment: hybrid also requires admin approval

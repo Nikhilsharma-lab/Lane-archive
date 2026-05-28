@@ -1043,14 +1043,19 @@ Even if the secret was seen during the session (by legitimate CLI use or acciden
 
 **Why this exists:** On 2026-04-24 I ran `vercel env pull` to check `DIRECT_DATABASE_URL`, which dumped the Supabase DB password and service role key into my session context. I then typed the password back in a later message. No external leak happened, but the exposure-then-re-emit pattern is exactly what credential-rotation discipline is designed to prevent. This rule exists so no future session repeats that flow.
 
-### Role enums — two parallel systems
+### Role enums — three coexisting systems (Phase A simplification)
 
-As of GTM v1 launch (2026-05-26), Lane has TWO role systems that coexist permanently:
+As of Phase A of the org/roles architecture (2026-05-27, spec 768fdc1), Lane has THREE role systems that coexist, plus one boolean flag:
 
-- **`profiles.role`** — legacy functional enum (pm / designer / developer / lead / admin). Used by ~62 call sites: pre-existing action guards, AI prompts, sidebar visibility. Single-valued per user. Do not refactor away — it's load-bearing for the design pipeline product surface (dormant per DORMANT.md).
-- **`user_functional_tags.tag`** — GTM v1 multi-valued tag set (pm / design_head / lead_designer / designer / developer). Users can hold multiple tags per workspace. Drives only GTM feature routing (intake form visibility, "Mark impact" affordance, etc.). Lives in `lib/functional-tags.ts` + `app/actions/functional-tags.ts`.
+- **`profiles.role`** — legacy functional enum (pm / designer / developer / lead / admin). Used by ~62 pre-existing call sites for AI prompts and some sidebar visibility. Single-valued per user. **Deprecated**: new code should NOT read this column. Existing call sites refactor incrementally as features touch each site. The column is kept populated for backward-compat.
 
-Permissions (structural workspace admin checks: owner / admin / member / guest) live in a THIRD place: `workspace_members.role`. Use `workspace_members.role` for any admin gating (e.g., "can this user approve overrides", "can this user assign a designer"). NEVER use `profiles.role` for permission gates — it's a functional/historical label, not a permission system. This trap is codified at canon-19 ("Enum-overlap verification across similarly-named columns").
+- **`user_functional_tags.tag`** — narrowed to 3 values: pm / designer / developer (Phase A.2 dropped design_head + lead_designer). Users can hold multiple tags per workspace. Drives feature routing: intake form prominence (PM), unassigned queue visibility (Designer), Dev label display (Developer). Lives in `lib/functional-tags.ts` + `app/actions/functional-tags.ts`.
+
+- **`workspace_members.role`** — structural workspace permission tier. After Phase A.1, only **admin / member / guest** are in active use; `'owner'` enum value is vestigial (no row uses it after migration 0024; Postgres ALTER TYPE DROP VALUE is unsafe so the value is preserved). Use `workspace_members.role` for any admin gating; never use `profiles.role` for permission gates. This trap is codified at canon-19 ("Enum-overlap verification across similarly-named columns").
+
+- **`workspace_members.is_billing_contact`** — boolean flag (NOT a role). Exactly one Admin per workspace is the Billing Contact. Determines Stripe invoice routing + org-deletion email confirmation. Transferable via the `transferBillingContact` action (`app/actions/billing-contact.ts`). The legacy `transferOwnership` action is a deprecated wrapper delegating to this; both `transferOwnership` and the underlying `transfer_workspace_ownership` Postgres RPC stay in production as dead code for one release cycle.
+
+The Phase A migration sequence (0024 + 0025) collapsed the prior 4-tier structural role + 5-tier functional tag down to a 3-tier structural role + 3-tier functional tag + 1 boolean flag. Phases B (multi-org) and C (permissions matrix enforcement) build on this foundation.
 
 ## Skill routing
 
