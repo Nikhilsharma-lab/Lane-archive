@@ -51,7 +51,7 @@ export function FunctionalTagPicker({
   return (
     <div className="space-y-4">
       <p className="text-sm text-muted-foreground">
-        Pick the roles you play. You can pick more than one (e.g., both Design Head and Designer).
+        Pick the roles you play. You can pick more than one (e.g., both PM and Designer).
       </p>
       <div className="space-y-2">
         {TAG_ORDER.map((tag) => (
