@@ -176,6 +176,13 @@
       "when": 1779878628251,
       "tag": "0024_billing_contact_collapse_owner",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1779935837360,
+      "tag": "0025_collapse_functional_tags",
+      "breakpoints": true
     }
   ]
 }

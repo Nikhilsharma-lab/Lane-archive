@@ -8,13 +8,11 @@ import type { FunctionalTag } from "@/db/schema";
 
 const TAG_LABELS: Record<FunctionalTag, { label: string; helper: string }> = {
   pm: { label: "Product Manager", helper: "Creates requests, marks impact" },
-  design_head: { label: "Design Head", helper: "Sees unassigned queue, assigns work" },
-  lead_designer: { label: "Lead Designer", helper: "Can be assigned to lead a request" },
   designer: { label: "Designer", helper: "Picks up assigned requests" },
   developer: { label: "Developer", helper: "Reserved for future dev-handoff features" },
 };
 
-const TAG_ORDER: FunctionalTag[] = ["pm", "design_head", "lead_designer", "designer", "developer"];
+const TAG_ORDER: FunctionalTag[] = ["pm", "designer", "developer"];
 
 export function FunctionalTagPicker({
   initialTags = [],

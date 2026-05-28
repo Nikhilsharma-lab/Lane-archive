@@ -27,9 +27,9 @@ describe("functional tags helpers", () => {
   });
 
   it("getUserTags maps rows to tag strings", async () => {
-    mockWhere.mockResolvedValueOnce([{ tag: "pm" }, { tag: "design_head" }]);
+    mockWhere.mockResolvedValueOnce([{ tag: "pm" }, { tag: "designer" }]);
     const tags = await getUserTags("user-1", "ws-1");
-    expect(tags).toEqual(["pm", "design_head"]);
+    expect(tags).toEqual(["pm", "designer"]);
   });
 
   it("hasTag returns true when tag present", async () => {
@@ -43,12 +43,12 @@ describe("functional tags helpers", () => {
   });
 
   it("hasAnyTag returns true if any requested tag present", async () => {
-    mockWhere.mockResolvedValueOnce([{ tag: "design_head" }]);
-    expect(await hasAnyTag("user-1", "ws-1", ["pm", "design_head"])).toBe(true);
+    mockWhere.mockResolvedValueOnce([{ tag: "designer" }]);
+    expect(await hasAnyTag("user-1", "ws-1", ["pm", "designer"])).toBe(true);
   });
 
   it("hasAnyTag returns false when no overlap", async () => {
     mockWhere.mockResolvedValueOnce([{ tag: "developer" }]);
-    expect(await hasAnyTag("user-1", "ws-1", ["pm", "design_head"])).toBe(false);
+    expect(await hasAnyTag("user-1", "ws-1", ["pm", "designer"])).toBe(false);
   });
 });
