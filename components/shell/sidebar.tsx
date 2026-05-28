@@ -197,7 +197,16 @@ export function Sidebar({
         </SidebarMenu>
 
         {/* Phase B.2 — workspace switcher (multi-org users only; solo
-            workspace users see a static label that matches the prior shape) */}
+            workspace users see a static label that matches the prior shape).
+
+            TODO(B.3): plan Q-B-4 said this REPLACES the legacy org-header
+            DropdownMenu above (Settings / Members / Theme / Logout items).
+            B.2 ships dual-affordance intentionally — B.3's "+ Create another
+            workspace" CTA needs to land in the switcher dropdown anyway,
+            and merging the legacy items into the same dropdown belongs in
+            that arc (cleaner one-pass refactor than touching twice). When
+            B.3 ships, the SidebarHeader DropdownMenu above (lines ~127-197)
+            collapses into this WorkspaceSwitcher's dropdown footer. */}
         {currentOrgId && availableWorkspaces ? (
           <WorkspaceSwitcher
             currentOrgId={currentOrgId}

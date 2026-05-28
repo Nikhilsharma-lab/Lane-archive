@@ -25,7 +25,10 @@ import {
   createTestUser,
   createTestWorkspace,
   createSecondTestWorkspace,
-  addUserToWorkspace,
+  // addUserToWorkspace lives in test-fixtures (added at B.2 for reuse).
+  // Not consumed by this spec; B.3's create-another-workspace e2e is the
+  // first caller. Keeping the helper in fixtures even though imports here
+  // would lint as unused — drop from this spec's imports until B.3.
   cleanupTestUser,
   cleanupTestWorkspace,
   signIn,
@@ -172,12 +175,16 @@ test.describe("B.2 — Workspace switcher", () => {
       // Plant a cookie pointing at `stale` BEFORE sign-in so the
       // resolveActiveOrgId path runs with a non-empty cookie. The
       // domain has to match the dev-server origin; Playwright defaults
-      // baseURL to http://localhost:3000 so the cookie domain is "localhost".
+      // Cookie domain derived from PLAYWRIGHT_BASE_URL (default localhost)
+      // so this spec works against preview-env runs where baseURL differs.
+      const cookieDomain = new URL(
+        process.env.PLAYWRIGHT_BASE_URL ?? "http://localhost:3000",
+      ).hostname;
       await context.addCookies([
         {
           name: ACTIVE_ORG_COOKIE,
           value: stale.orgId,
-          domain: "localhost",
+          domain: cookieDomain,
           path: "/",
           httpOnly: true,
           sameSite: "Lax",

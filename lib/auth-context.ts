@@ -30,6 +30,21 @@ export interface AvailableWorkspace {
   name: string;
   slug: string;
   role: WorkspaceRole;
+  // Phase B.2 — full shape per plan Task 2.1. The switcher UI itself
+  // (components/shell/workspace-switcher.tsx) doesn't render these two
+  // fields; they're in the type contract for downstream B-arc consumers:
+  //   - B.3 "+ Create another workspace" gates the create-action on
+  //     isBillingContact (or admin role) to surface only to users who
+  //     can actually administer the resulting workspace
+  //   - B.5 notification feed can group/order by joinedAt to highlight
+  //     fresh memberships
+  isBillingContact: boolean;
+  // `Date | null` matches workspace_members.createdAt's Drizzle type
+  // (the column has DEFAULT now() in production so null is in practice
+  // unreachable, but the schema column allows null and the typing
+  // honours that). Consumers that order/filter by joinedAt should
+  // handle the null case explicitly.
+  joinedAt: Date | null;
 }
 
 export interface AuthContextProfile extends Profile {
