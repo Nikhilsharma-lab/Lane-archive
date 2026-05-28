@@ -31,7 +31,7 @@ export const profiles = pgTable("profiles", {
   seenHints: jsonb("seen_hints").default({}),
   leftAt: timestamp("left_at", { withTimezone: true }),
   // Phase B.1 — active-org resolution fallback. When the
-  // lane-active-org cookie is absent (logout, device switch,
+  // lane_active_workspace cookie is absent (logout, device switch,
   // cookie clear), withAuthContext falls back to this column.
   // ON DELETE SET NULL: if the referenced workspace is deleted,
   // this becomes NULL and the next resolveActiveOrgId() call

@@ -29,7 +29,7 @@ import { and, asc, eq } from "drizzle-orm";
 import { workspaceMembers } from "@/db/schema";
 import type { UserDb } from "@/db/user";
 
-export const ACTIVE_ORG_COOKIE = "lane-active-org";
+export const ACTIVE_ORG_COOKIE = "lane_active_workspace";
 
 const ONE_YEAR_SECONDS = 60 * 60 * 24 * 365;
 
@@ -104,7 +104,12 @@ export async function resolveActiveOrgId(
   // the authoritative source; today it's the final fallback before
   // null. Once Phase B + C are fully shipped and all users have at
   // least one workspace_members row + lastActiveWorkspaceId, this
-  // branch should become unreachable; tracked for removal then.
+  // branch should become unreachable.
+  // TODO(post-B.3): remove this priority-4 branch once the backfill
+  // invariant holds across production (every authenticated user has
+  // ≥1 workspace_members row AND a non-null lastActiveWorkspaceId).
+  // At that point profile.orgId itself can be dropped from the
+  // schema and from the AuthContextProfile type.
   if (profile.orgId) {
     return profile.orgId;
   }

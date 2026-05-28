@@ -10,7 +10,7 @@ import type { WorkspaceRole } from "@/db/schema";
 // Phase B.1 semantic shift (spec: 2026-05-27-org-roles-architecture-design.md):
 // `profile.orgId` is no longer sourced directly from the `profiles.org_id`
 // column. It's now resolved by `resolveActiveOrgId()` which honours the
-// `lane-active-org` cookie first, then falls back to
+// `lane_active_workspace` cookie first, then falls back to
 // `profiles.last_active_workspace_id` (migration 0026), then the earliest
 // workspace_members row, then the legacy `profiles.org_id`. The field
 // name stays stable so the ~50 downstream consumers continue to work

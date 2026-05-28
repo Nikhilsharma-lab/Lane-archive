@@ -8,10 +8,22 @@ import { setActiveOrgCookie } from "@/lib/active-org";
 
 // Phase B.1 — workspace switcher action.
 //
-// Flips the lane-active-org cookie + persists the same value in
-// profiles.last_active_workspace_id so the choice survives logout /
-// device switch / cookie clear. Mirrors the validate-then-mutate
-// shape of transferBillingContact (Phase A.3).
+// Persists the active-workspace choice in two places:
+//   1. profiles.last_active_workspace_id (durable; survives logout /
+//      device switch / cookie clear)
+//   2. lane_active_workspace cookie (fast-path; read by every server
+//      component + server action via resolveActiveOrgId priority 1)
+//
+// Write order matters: column FIRST, then cookie. If the cookie
+// write fails after the column commits, the next resolveActiveOrgId
+// call falls through priority 1 (no cookie) → priority 2 (column)
+// and self-heals to the same answer. The inverse order (cookie
+// first) would leave a divergence window where the cookie points
+// at workspace B but the column still says A, with no clean
+// self-heal path.
+//
+// Mirrors the validate-then-mutate shape of transferBillingContact
+// (Phase A.3).
 //
 // Spec: 2026-05-27-org-roles-architecture-design.md (Multi-org model)
 // Plan: 2026-05-28-phase-b-multi-org.md (Task 1.4)
@@ -52,11 +64,14 @@ export async function setActiveOrg(
     }
 
     try {
-      await setActiveOrgCookie(input.workspaceId);
+      // Column first, cookie second (per header comment rationale):
+      // if cookie write fails after column commit, priority-2 fallback
+      // self-heals on next read. Inverse order has no self-heal path.
       await db
         .update(profiles)
         .set({ lastActiveWorkspaceId: input.workspaceId })
         .where(eq(profiles.id, user.id));
+      await setActiveOrgCookie(input.workspaceId);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       console.error("[setActiveOrg] persist failed:", {

@@ -1,7 +1,7 @@
 -- Phase B.1 active-org fallback column (spec: 2026-05-27-org-roles-architecture-design.md,
 -- plan: 2026-05-28-phase-b-multi-org.md, lock Q-B-2).
 --
--- The lane-active-org cookie is the primary mechanism for tracking
+-- The lane_active_workspace cookie is the primary mechanism for tracking
 -- which workspace a multi-org user is currently viewing. Cookies are
 -- request-scoped though — they don't survive logout, device switch,
 -- or cookie clear. profiles.last_active_workspace_id is the persisted

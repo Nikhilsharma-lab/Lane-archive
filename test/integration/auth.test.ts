@@ -170,19 +170,23 @@ describe("ensureBootstrapped() — integration", () => {
 
   it("Test 5: Phase B.1 — withAuthContext resolves orgId from cookie when user has 2 workspace memberships", async () => {
     // Phase B.1 (spec: 2026-05-27-org-roles-architecture-design.md;
-    // plan: 2026-05-28-phase-b-multi-org.md). When a user belongs to
-    // multiple workspaces and the lane-active-org cookie points at
-    // workspace B, withAuthContext should populate profile.orgId
-    // with B's id (not with the legacy profile.org_id column value)
-    // AND setActiveOrg should persist lastActiveWorkspaceId = B.
+    // plan: 2026-05-28-phase-b-multi-org.md).
     //
-    // This test exercises the full integration: real DB, real
-    // resolveActiveOrgId chain (cookie + db lookup). The cookie is
-    // stubbed via dynamic mock since withAuthContext uses
-    // next/headers cookies() under the hood and we don't have a
-    // real request context here. We assert the persisted side
-    // (last_active_workspace_id column) which is the durable
-    // observable that the rest of the chain bottoms out at.
+    // SCOPE: this is a COLUMN-PERSISTENCE smoke, not a resolution-
+    // chain integration. Vitest's node environment has no request
+    // context where next/headers cookies() works, so the cookie
+    // priority-1 path of resolveActiveOrgId cannot be exercised
+    // here. What this test verifies is the durable observable:
+    // setting profiles.last_active_workspace_id to workspace B
+    // round-trips correctly and is what priority-2 of the resolution
+    // chain reads when the cookie is absent.
+    //
+    // TODO(B.2): the cookie-driven path (lane_active_workspace set
+    // → withAuthContext returns profile.orgId = cookie value) is
+    // covered by Phase B.2 Task 2.4's Playwright e2e workspace-
+    // switch spec, which has a real browser context with working
+    // cookie semantics. That spec is the integration coverage for
+    // priority 1; this test covers priority 2.
     const email = `${TEST_PREFIX}${randomUUID()}@example.com`;
     const slugA = `${TEST_PREFIX}org-b1-a-${randomUUID().slice(0, 4)}`;
     const slugB = `${TEST_PREFIX}org-b1-b-${randomUUID().slice(0, 4)}`;
