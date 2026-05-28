@@ -9,6 +9,17 @@ All notable changes are documented here. Update this file with every PR before m
 
 ## 2026-05-28
 
+### Incidents — 4 migrations missing in production (manually reconciled)
+
+Post-Phase-A-push schema audit caught that migrations **0022 + 0023 + 0024 + 0025** had never been applied to Lane App, despite the code that depends on them being live since GTM v1 launched May 26 (0022/0023) and again after Phase A's push at `1facfc8` today (0024/0025). Same drift class as April 29 #78 (`profiles.left_at` missing). `user_functional_tags` table did not exist in production; any user hitting the onboarding tag picker on prod since May 26 would have 500'd. No customer impact (pre-customer + zero new authenticated signups exercised the onboarding path during the window).
+
+Reconciled in ~10 minutes:
+- Schema-audit SQL run in Supabase Studio → Lane App revealed 10/10 missing surfaces
+- Migrations 0022 → 0023 → 0024 → 0025 pasted and run in order via Studio SQL Editor (each finishes in <2s; idempotent invariants pre-validated; 0024's DO-block invariant verified every workspace has ≥1 BC post-collapse)
+- Post-apply verification: all 8 audit rows returned `true` (table existence + column existence + zero `role='owner'` rows + every workspace has ≥1 BC + only valid functional-tag values)
+
+**2nd documented instance of post-merge-undeployed-migration drift.** CLAUDE.md Part 19's "Pre-merge gate going forward" rule (query `information_schema.columns` for new shape before merging) is documented but not enforced; it fired neither on the May 26 GTM v1 merge nor on the May 28 Phase A merge. Parking-lot tracked: if a 3rd instance fires, codify a hard automated gate (likely a GitHub Actions job that queries Lane App for the latest expected migration footprint before allowing main pushes, or a deploy hook that runs `drizzle-kit migrate` against Lane App on each main push).
+
 ### Changed — Phase A of org/roles architecture (role collapse + Billing Contact)
 
 Migrations 0024 + 0025 + action/component renames. **No user-visible new features** — pure foundation for Phases B + C. Spec: `DOCS BIG/docs/superpowers/specs/2026-05-27-org-roles-architecture-design.md` (768fdc1). Plan: `DOCS BIG/docs/superpowers/plans/2026-05-27-phase-a-role-collapse.md` (57994fa).
