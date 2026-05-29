@@ -151,6 +151,24 @@ describe("createAnotherWorkspace — input validation + branch coverage", () => 
     expect(mockSetActiveOrg).not.toHaveBeenCalled();
   });
 
+  it("returns the setActiveOrg error and does NOT redirect when the post-create flip fails", async () => {
+    mockUserDb.select
+      .mockReturnValueOnce(selectChainNoLimit([PROFILE_ROW]))
+      .mockReturnValueOnce(selectChainWithLimit([])); // no collision
+    mockCreateAdditionalWorkspace.mockResolvedValue({ orgId: "ws-new" });
+    // The org was created but switching the active workspace failed.
+    mockSetActiveOrg.mockResolvedValue({ error: "Couldn't switch workspaces." });
+
+    const result = await createAnotherWorkspace({ workspaceName: "Client B" });
+
+    // Org exists; resolveActiveOrgId priority-3 fallback recovers next
+    // request, so surface the error instead of redirecting to an
+    // out-of-context onboarding page.
+    expect(result).toEqual({ error: "Couldn't switch workspaces." });
+    expect(mockRedirect).not.toHaveBeenCalled();
+    expect(mockRevalidatePath).not.toHaveBeenCalled();
+  });
+
   it("happy path: creates org, flips active org, revalidates, redirects to onboarding", async () => {
     mockUserDb.select
       .mockReturnValueOnce(selectChainNoLimit([PROFILE_ROW]))

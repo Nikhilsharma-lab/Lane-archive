@@ -1,7 +1,7 @@
 // components/shell/workspace-switcher.tsx
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import Link from "next/link";
 import { useTheme } from "next-themes";
 import {
@@ -98,12 +98,9 @@ export function WorkspaceSwitcher({
 
   const { resolvedTheme, setTheme } = useTheme();
   const [mounted, setMounted] = useState(false);
-  // useEffect-equivalent via useState lazy init would race with theme;
-  // use a microtask flag to gate Sun/Moon swap (matches prior sidebar
-  // pattern). Theme toggle text only updates after hydration.
-  if (!mounted && typeof window !== "undefined") {
-    queueMicrotask(() => setMounted(true));
-  }
+  // Gate the Sun/Moon theme-label swap until after hydration to avoid an
+  // SSR/client mismatch (resolvedTheme is undefined on the server).
+  useEffect(() => setMounted(true), []);
 
   const current = workspaces.find((w) => w.id === currentOrgId);
   // Fallback when the cookie / DB has self-healed to a workspace this
