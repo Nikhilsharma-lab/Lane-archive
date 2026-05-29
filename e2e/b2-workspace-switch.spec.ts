@@ -47,9 +47,14 @@ async function getActiveOrgCookieValue(
 }
 
 test.describe("B.2 — Workspace switcher", () => {
-  test("solo-workspace user sees static label, no dropdown trigger", async ({
+  test("solo-workspace user: trigger opens dropdown with static label + no switch items", async ({
     page,
   }) => {
+    // B.3 merge changed solo behavior: solo users now get the dropdown
+    // trigger too (the legacy Settings/Members/Logout items moved into the
+    // switcher dropdown per Q-B-4). The distinguishing solo trait is no
+    // longer "no trigger" — it's "the dropdown shows a static workspace
+    // label (no switch items) plus the create-another + legacy actions".
     const user = await createTestUser({ fullName: "B2 Solo User" });
     const workspace = await createTestWorkspace(user.user.id, {
       orgName: "B2 Solo Workspace",
@@ -62,16 +67,29 @@ test.describe("B.2 — Workspace switcher", () => {
     try {
       await signIn(page, user.user.email, user.password);
 
-      // Solo label rendered with the workspace name; no dropdown trigger.
+      // Solo users DO have a trigger now (B.3). Open it.
+      const trigger = page.locator('[data-testid="workspace-switcher-trigger"]');
+      await expect(trigger).toBeVisible();
+      await trigger.click();
+
+      // Dropdown shows the current workspace as a static label (no switch
+      // affordance) — NOT a clickable workspace-switcher-item.
       await expect(
-        page.locator('[data-testid="workspace-switcher-solo"]'),
+        page.locator('[data-testid="workspace-switcher-solo-label"]'),
       ).toBeVisible();
       await expect(
-        page.locator('[data-testid="workspace-switcher-solo"]'),
+        page.locator('[data-testid="workspace-switcher-solo-label"]'),
       ).toContainText("B2 Solo Workspace");
+
+      // No switchable workspace items render in solo mode.
       await expect(
-        page.locator('[data-testid="workspace-switcher-trigger"]'),
+        page.locator('[data-testid^="workspace-switcher-item-"]'),
       ).toHaveCount(0);
+
+      // Create-another CTA is present for everyone.
+      await expect(
+        page.locator('[data-testid="workspace-switcher-create-another"]'),
+      ).toBeVisible();
 
       // Sidebar renders normally — Home nav item still present.
       await expect(

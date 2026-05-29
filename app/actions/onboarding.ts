@@ -4,14 +4,22 @@ import { createClient } from "@/lib/supabase/server";
 import { db } from "@/db";
 import { profiles, workspaceMembers } from "@/db/schema";
 import { eq, and } from "drizzle-orm";
+import { resolveActiveOrgId } from "@/lib/active-org";
 
 /**
- * Mark the current user's workspace membership as onboarded.
+ * Mark the current user's ACTIVE workspace membership as onboarded.
  *
  * Called on:
  *   - skip ("I'll explore on my own") on Screen 1
  *   - dismiss (×) on Screen 4's first-action card
  *   - completion of the final step
+ *
+ * Phase B.3: scopes to the cookie-resolved active workspace, NOT
+ * profiles.org_id. A multi-org user onboarding their 2nd workspace has
+ * the cookie pointed at the new org (createAnotherWorkspace flipped it);
+ * marking profiles.org_id's membership would flag the wrong (already-
+ * onboarded primary) workspace and leave the new one perpetually
+ * un-onboarded.
  */
 export async function finishOnboarding() {
   const supabase = await createClient();
@@ -26,12 +34,15 @@ export async function finishOnboarding() {
     .where(eq(profiles.id, user.id));
   if (!profile) throw new Error("No profile");
 
+  const activeOrgId = await resolveActiveOrgId({ userId: user.id, profile, db });
+  if (!activeOrgId) throw new Error("No active workspace");
+
   await db
     .update(workspaceMembers)
     .set({ onboardedAt: new Date() })
     .where(
       and(
-        eq(workspaceMembers.workspaceId, profile.orgId),
+        eq(workspaceMembers.workspaceId, activeOrgId),
         eq(workspaceMembers.userId, user.id)
       )
     );

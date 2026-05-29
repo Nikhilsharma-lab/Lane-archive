@@ -1,10 +1,8 @@
 // components/shell/sidebar.tsx
 "use client";
 
-import { useState, useEffect } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useTheme } from "next-themes";
 import {
   Home,
   Inbox,
@@ -13,17 +11,11 @@ import {
   Bookmark,
   Lightbulb,
   Send,
-  Settings,
-  LogOut,
   Search,
   ShieldCheck,
-  UserPlus,
-  Sun,
-  Moon,
-  ChevronsUpDown,
   Sparkles,
 } from "lucide-react";
-import { logout } from "@/app/actions/auth";
+import { useState } from "react";
 import { useSidebarData } from "@/hooks/use-sidebar-data";
 import { TeamSection } from "@/components/nav/team-section";
 import { NavBadge } from "@/components/nav/badge";
@@ -43,19 +35,7 @@ import {
   SidebarMenuItem,
   SidebarSeparator,
 } from "@/components/ui/sidebar";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import {
-  Avatar,
-  AvatarFallback,
-} from "@/components/ui/avatar";
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -99,10 +79,7 @@ export function Sidebar({
   availableWorkspaces,
 }: Props) {
   const pathname = usePathname();
-  const { resolvedTheme, setTheme } = useTheme();
-  const [mounted, setMounted] = useState(false);
   const [showUpdates, setShowUpdates] = useState(false);
-  useEffect(() => setMounted(true), []);
 
   // Fetch team data for Zone 3
   const { data: sidebarData } = useSidebarData();
@@ -125,92 +102,25 @@ export function Sidebar({
     <ShadcnSidebar variant="inset">
       {/* ── Zone 1: Workspace Header ──────────────────────── */}
       <SidebarHeader>
-        <SidebarMenu>
-          <SidebarMenuItem>
-            <DropdownMenu>
-              <DropdownMenuTrigger>
-                <SidebarMenuButton size="lg" className="gap-3" render={<div />}>
-                  <div className="flex size-7 items-center justify-center rounded-md bg-primary text-primary-foreground text-[11px] font-bold shrink-0">
-                    {orgName.charAt(0).toUpperCase()}
-                  </div>
-                  <div className="flex flex-col gap-0.5 leading-none">
-                    <span className="font-semibold text-sm tracking-tight">
-                      {orgName}
-                    </span>
-                    <span className="flex items-center gap-1.5">
-                      <Badge variant="outline" className="h-4 text-[9px] px-1.5 font-mono">
-                        {orgPlan}
-                      </Badge>
-                      <span className="text-[10px] text-muted-foreground font-mono">
-                        {activeCount} active
-                      </span>
-                    </span>
-                  </div>
-                  <ChevronsUpDown className="ml-auto size-4 text-muted-foreground" />
-                </SidebarMenuButton>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" side="bottom" sideOffset={4}>
-                <DropdownMenuItem>
-                  <Link href="/settings" className="flex items-center gap-2 w-full">
-                    <Settings className="size-3.5" />
-                    Settings
-                  </Link>
-                </DropdownMenuItem>
-                <DropdownMenuItem>
-                  <Link href="/settings/members?invite=1" className="flex items-center gap-2 w-full">
-                    <UserPlus className="size-3.5" />
-                    Invite and manage members
-                  </Link>
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem>
-                  <div className="flex items-center gap-2.5 w-full">
-                    <Avatar className="size-5 shrink-0">
-                      <AvatarFallback className="text-[8px] font-semibold">
-                        {user.initials}
-                      </AvatarFallback>
-                    </Avatar>
-                    <span className="text-xs truncate">{user.name}</span>
-                  </div>
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
-                >
-                  {mounted && resolvedTheme === "dark" ? (
-                    <Sun className="size-3.5" />
-                  ) : (
-                    <Moon className="size-3.5" />
-                  )}
-                  {mounted && resolvedTheme === "dark" ? "Light mode" : "Dark mode"}
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  className="text-destructive"
-                  onClick={async () => { await logout(); }}
-                >
-                  <LogOut className="size-3.5" />
-                  Log out
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </SidebarMenuItem>
-        </SidebarMenu>
-
-        {/* Phase B.2 — workspace switcher (multi-org users only; solo
-            workspace users see a static label that matches the prior shape).
-
-            TODO(B.3): plan Q-B-4 said this REPLACES the legacy org-header
-            DropdownMenu above (Settings / Members / Theme / Logout items).
-            B.2 ships dual-affordance intentionally — B.3's "+ Create another
-            workspace" CTA needs to land in the switcher dropdown anyway,
-            and merging the legacy items into the same dropdown belongs in
-            that arc (cleaner one-pass refactor than touching twice). When
-            B.3 ships, the SidebarHeader DropdownMenu above (lines ~127-197)
-            collapses into this WorkspaceSwitcher's dropdown footer. */}
+        {/* Phase B.3 — WorkspaceSwitcher is now the sole header dropdown.
+            The legacy SidebarHeader DropdownMenu (Settings / Members /
+            Avatar / Theme / Logout) merged into the switcher's dropdown
+            footer per Q-B-4 lock and B.2's TODO(B.3) marker. Solo-
+            workspace users see all the legacy actions in the same
+            dropdown (with the current workspace shown as a static
+            label above the create-another CTA); multi-workspace users
+            see the workspace list first, then the create-another CTA,
+            then the legacy actions. Visual contract: the trigger tile
+            still shows org initials + name + plan badge + active-count
+            so single-workspace users don't perceive a regression. */}
         {currentOrgId && availableWorkspaces ? (
           <WorkspaceSwitcher
             currentOrgId={currentOrgId}
             workspaces={availableWorkspaces}
+            orgName={orgName}
+            orgPlan={orgPlan}
+            activeCount={activeCount}
+            user={user}
           />
         ) : null}
 

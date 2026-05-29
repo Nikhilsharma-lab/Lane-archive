@@ -61,6 +61,28 @@ export async function bootstrapOrganizationMembership(input: {
   return rows[0];
 }
 
+export async function createAdditionalWorkspace(input: {
+  userId: string;
+  orgName: string;
+  slug: string;
+}): Promise<{ orgId: string }> {
+  // Phase B.3 — calls the create_additional_workspace RPC (migration 0027),
+  // NOT bootstrap_organization_membership. The bootstrap RPC has a single-org
+  // idempotency guard that early-returns the user's existing primary org for
+  // any user who already has a profile, so it cannot mint a second workspace.
+  // create_additional_workspace always creates a new org, makes the caller
+  // Admin + Billing Contact, and leaves profiles.org_id untouched.
+  const rows = await systemSql<{ orgId: string }[]>`
+    select org_id as "orgId"
+    from public.create_additional_workspace(
+      ${input.userId},
+      ${input.orgName},
+      ${input.slug}
+    )
+  `;
+  return rows[0];
+}
+
 export async function acceptInviteMembership(input: {
   token: string;
   userId: string;

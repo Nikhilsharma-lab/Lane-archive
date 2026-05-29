@@ -2,13 +2,28 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { Building2, Check, ChevronsUpDown } from "lucide-react";
+import Link from "next/link";
+import { useTheme } from "next-themes";
+import {
+  Building2,
+  Check,
+  ChevronsUpDown,
+  LogOut,
+  Moon,
+  Plus,
+  Settings,
+  Sun,
+  UserPlus,
+} from "lucide-react";
 import { setActiveOrg } from "@/app/actions/active-org";
+import { logout } from "@/app/actions/auth";
 import type { AvailableWorkspace } from "@/lib/auth-context";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
@@ -18,65 +33,83 @@ import {
 } from "@/components/ui/sidebar";
 import { Badge } from "@/components/ui/badge";
 import { Spinner } from "@/components/ui/spinner";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import {
+  MultiOrgModal,
+  hasSeenMultiOrgExplainer,
+} from "@/components/shell/multi-org-modal";
+import { CreateWorkspaceForm } from "@/components/shell/create-workspace-form";
 
-// Phase B.2 — multi-org workspace switcher.
+// Phase B.2 + B.3 — multi-org workspace switcher + merged sidebar header
+// dropdown (legacy SidebarHeader DropdownMenu collapsed in B.3 per
+// Q-B-4 lock and B.2's TODO marker).
 //
 // Spec: 2026-05-27-org-roles-architecture-design.md (Multi-org model)
-// Plan: 2026-05-28-phase-b-multi-org.md (Task 2.2)
+// Plans:
+//   - 2026-05-28-phase-b-multi-org.md (Task 2.2 — switcher; Task 3.2-3.3,
+//     3.6 — modal + form + legacy merge)
 //
-// onClick fires the Phase B.1 setActiveOrg server action, which flips
-// profiles.last_active_workspace_id + the lane_active_workspace cookie
-// in that order (rationale in app/actions/active-org.ts header) and
-// calls revalidatePath('/dashboard', 'layout') so the layout re-renders
-// with the new orgId resolved through withAuthContext.
+// Dropdown structure (after B.3 merge):
+//   Solo user (1 workspace):
+//     [Workspace label (static)]
+//     [Separator]
+//     [+ Create another workspace]
+//     [Separator]
+//     [Settings] [Invite members] [Avatar + name] [Theme toggle] [Logout]
 //
-// Single-workspace UX: when availableWorkspaces.length === 1, render a
-// non-interactive label (no chevron, no dropdown). The switcher exists
-// only for multi-org users; solo-workspace users see a static label so
-// the sidebar shape matches the prior single-workspace experience.
+//   Multi user (≥2 workspaces):
+//     [Workspace A]
+//     [Workspace B]
+//     ...
+//     [Separator]
+//     [+ Create another workspace]
+//     [Separator]
+//     [Settings] [Invite members] [Avatar + name] [Theme toggle] [Logout]
 //
-// The "+ Create another workspace" CTA is intentionally NOT included in
-// this component — that ships in Phase B.3 (plan Task 3.1+).
+// The trigger always renders the rich org-header tile that the legacy
+// SidebarHeader had (org initials + name + plan badge + active count) so
+// the visual shape of the sidebar doesn't regress for solo users.
 
 interface Props {
   currentOrgId: string;
   workspaces: AvailableWorkspace[];
+  orgName: string;
+  orgPlan: string;
+  activeCount: number;
+  user: { initials: string; name: string };
 }
 
 function roleLabel(role: AvailableWorkspace["role"]): string {
-  // Capitalize for display; underlying enum stays lowercase.
   return role.charAt(0).toUpperCase() + role.slice(1);
 }
 
-export function WorkspaceSwitcher({ currentOrgId, workspaces }: Props) {
+export function WorkspaceSwitcher({
+  currentOrgId,
+  workspaces,
+  orgName,
+  orgPlan,
+  activeCount,
+  user,
+}: Props) {
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
+  const [showExplainer, setShowExplainer] = useState(false);
+  const [showCreateForm, setShowCreateForm] = useState(false);
+
+  const { resolvedTheme, setTheme } = useTheme();
+  const [mounted, setMounted] = useState(false);
+  // useEffect-equivalent via useState lazy init would race with theme;
+  // use a microtask flag to gate Sun/Moon swap (matches prior sidebar
+  // pattern). Theme toggle text only updates after hydration.
+  if (!mounted && typeof window !== "undefined") {
+    queueMicrotask(() => setMounted(true));
+  }
 
   const current = workspaces.find((w) => w.id === currentOrgId);
   // Fallback when the cookie / DB has self-healed to a workspace this
   // render does not yet know about (race between two server roundtrips).
   // We render the bare org id rather than crashing; next render will catch up.
-  const currentName = current?.name ?? "Workspace";
-
-  // Solo-workspace mode: static label, no interactivity. Visual shape
-  // matches the existing org-header pill so the sidebar doesn't shift.
-  if (workspaces.length <= 1) {
-    return (
-      <SidebarMenu>
-        <SidebarMenuItem>
-          <div
-            data-testid="workspace-switcher-solo"
-            className="flex items-center gap-2 px-2 py-1.5 text-xs text-muted-foreground"
-          >
-            <Building2 className="size-3.5 shrink-0" />
-            <span className="truncate" title={currentName}>
-              {currentName}
-            </span>
-          </div>
-        </SidebarMenuItem>
-      </SidebarMenu>
-    );
-  }
+  const currentName = current?.name ?? orgName;
 
   function handleSelect(workspaceId: string) {
     if (workspaceId === currentOrgId) return;
@@ -92,73 +125,200 @@ export function WorkspaceSwitcher({ currentOrgId, workspaces }: Props) {
     });
   }
 
+  function handleCreateAnotherClick() {
+    // First-time → explainer modal. Returning user → straight to form.
+    if (hasSeenMultiOrgExplainer()) {
+      setShowCreateForm(true);
+    } else {
+      setShowExplainer(true);
+    }
+  }
+
+  function handleExplainerContinue() {
+    setShowExplainer(false);
+    setShowCreateForm(true);
+  }
+
+  const isMulti = workspaces.length >= 2;
+
   return (
-    <SidebarMenu>
-      <SidebarMenuItem>
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            disabled={isPending}
-            data-testid="workspace-switcher-trigger"
-          >
-            <SidebarMenuButton
-              size="sm"
-              className="gap-2"
-              render={<div />}
+    <>
+      <SidebarMenu>
+        <SidebarMenuItem>
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              disabled={isPending}
+              data-testid="workspace-switcher-trigger"
             >
-              <Building2 className="size-3.5 shrink-0" />
-              <span className="flex-1 truncate text-left text-xs font-medium">
-                {currentName}
-              </span>
-              {isPending ? (
-                <Spinner className="size-3.5 shrink-0" />
+              <SidebarMenuButton
+                size="lg"
+                className="gap-3"
+                render={<div />}
+              >
+                <div className="flex size-7 items-center justify-center rounded-md bg-primary text-primary-foreground text-[11px] font-bold shrink-0">
+                  {currentName.charAt(0).toUpperCase()}
+                </div>
+                <div className="flex flex-col gap-0.5 leading-none">
+                  <span className="font-semibold text-sm tracking-tight">
+                    {currentName}
+                  </span>
+                  <span className="flex items-center gap-1.5">
+                    <Badge
+                      variant="outline"
+                      className="h-4 text-[9px] px-1.5 font-mono"
+                    >
+                      {orgPlan}
+                    </Badge>
+                    <span className="text-[10px] text-muted-foreground font-mono">
+                      {activeCount} active
+                    </span>
+                  </span>
+                </div>
+                {isPending ? (
+                  <Spinner className="ml-auto size-4 text-muted-foreground" />
+                ) : (
+                  <ChevronsUpDown className="ml-auto size-4 text-muted-foreground" />
+                )}
+              </SidebarMenuButton>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="start"
+              side="bottom"
+              sideOffset={4}
+              className="min-w-[16rem]"
+            >
+              {/* Solo branch: show current workspace as a static, non-
+                  interactive label so the dropdown still communicates
+                  "this is your workspace" before listing the legacy items.
+                  Multi branch: show all workspaces with switcher behavior. */}
+              {isMulti ? (
+                workspaces.map((ws) => {
+                  const isCurrent = ws.id === currentOrgId;
+                  return (
+                    <DropdownMenuItem
+                      key={ws.id}
+                      data-testid={`workspace-switcher-item-${ws.slug}`}
+                      data-current={isCurrent || undefined}
+                      disabled={isCurrent || isPending}
+                      onClick={() => handleSelect(ws.id)}
+                      className="gap-2"
+                    >
+                      <Building2 className="size-3.5 shrink-0" />
+                      <span className="flex-1 truncate">{ws.name}</span>
+                      <Badge
+                        variant="outline"
+                        className="h-4 px-1.5 text-[9px] font-mono"
+                      >
+                        {roleLabel(ws.role)}
+                      </Badge>
+                      {isCurrent ? (
+                        <Check className="size-3.5 shrink-0 text-muted-foreground" />
+                      ) : null}
+                    </DropdownMenuItem>
+                  );
+                })
               ) : (
-                <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground" />
-              )}
-            </SidebarMenuButton>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent
-            align="start"
-            side="bottom"
-            sideOffset={4}
-            className="min-w-[14rem]"
-          >
-            {workspaces.map((ws) => {
-              const isCurrent = ws.id === currentOrgId;
-              return (
-                <DropdownMenuItem
-                  key={ws.id}
-                  data-testid={`workspace-switcher-item-${ws.slug}`}
-                  data-current={isCurrent || undefined}
-                  disabled={isCurrent || isPending}
-                  onClick={() => handleSelect(ws.id)}
-                  className="gap-2"
+                <DropdownMenuLabel
+                  data-testid="workspace-switcher-solo-label"
+                  className="flex items-center gap-2 text-xs text-muted-foreground"
                 >
                   <Building2 className="size-3.5 shrink-0" />
-                  <span className="flex-1 truncate">{ws.name}</span>
-                  <Badge
-                    variant="outline"
-                    className="h-4 px-1.5 text-[9px] font-mono"
-                  >
-                    {roleLabel(ws.role)}
-                  </Badge>
-                  {isCurrent ? (
-                    <Check className="size-3.5 shrink-0 text-muted-foreground" />
-                  ) : null}
-                </DropdownMenuItem>
-              );
-            })}
-          </DropdownMenuContent>
-        </DropdownMenu>
-        {error ? (
-          <p
-            role="alert"
-            data-testid="workspace-switcher-error"
-            className="mt-1 px-2 text-[10px] text-destructive"
-          >
-            {error}
-          </p>
-        ) : null}
-      </SidebarMenuItem>
-    </SidebarMenu>
+                  <span className="truncate" title={currentName}>
+                    {currentName}
+                  </span>
+                </DropdownMenuLabel>
+              )}
+
+              <DropdownMenuSeparator />
+
+              <DropdownMenuItem
+                onClick={handleCreateAnotherClick}
+                data-testid="workspace-switcher-create-another"
+                className="gap-2"
+              >
+                <Plus className="size-3.5 shrink-0" />
+                Create another workspace
+              </DropdownMenuItem>
+
+              <DropdownMenuSeparator />
+
+              {/* Legacy SidebarHeader items merged here per Q-B-4 lock. */}
+              <DropdownMenuItem>
+                <Link
+                  href="/settings"
+                  className="flex items-center gap-2 w-full"
+                >
+                  <Settings className="size-3.5" />
+                  Settings
+                </Link>
+              </DropdownMenuItem>
+              <DropdownMenuItem>
+                <Link
+                  href="/settings/members?invite=1"
+                  className="flex items-center gap-2 w-full"
+                >
+                  <UserPlus className="size-3.5" />
+                  Invite and manage members
+                </Link>
+              </DropdownMenuItem>
+
+              <DropdownMenuSeparator />
+
+              <DropdownMenuItem>
+                <div className="flex items-center gap-2.5 w-full">
+                  <Avatar className="size-5 shrink-0">
+                    <AvatarFallback className="text-[8px] font-semibold">
+                      {user.initials}
+                    </AvatarFallback>
+                  </Avatar>
+                  <span className="text-xs truncate">{user.name}</span>
+                </div>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() =>
+                  setTheme(resolvedTheme === "dark" ? "light" : "dark")
+                }
+              >
+                {mounted && resolvedTheme === "dark" ? (
+                  <Sun className="size-3.5" />
+                ) : (
+                  <Moon className="size-3.5" />
+                )}
+                {mounted && resolvedTheme === "dark" ? "Light mode" : "Dark mode"}
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                className="text-destructive"
+                onClick={async () => {
+                  await logout();
+                }}
+              >
+                <LogOut className="size-3.5" />
+                Log out
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          {error ? (
+            <p
+              role="alert"
+              data-testid="workspace-switcher-error"
+              className="mt-1 px-2 text-[10px] text-destructive"
+            >
+              {error}
+            </p>
+          ) : null}
+        </SidebarMenuItem>
+      </SidebarMenu>
+
+      <MultiOrgModal
+        open={showExplainer}
+        onDismiss={() => setShowExplainer(false)}
+        onContinue={handleExplainerContinue}
+      />
+      <CreateWorkspaceForm
+        open={showCreateForm}
+        onDismiss={() => setShowCreateForm(false)}
+      />
+    </>
   );
 }

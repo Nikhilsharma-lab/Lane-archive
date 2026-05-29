@@ -190,6 +190,13 @@
       "when": 1779962281909,
       "tag": "0026_active_workspace_fallback",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1780029160506,
+      "tag": "0027_create_additional_workspace",
+      "breakpoints": true
     }
   ]
 }
