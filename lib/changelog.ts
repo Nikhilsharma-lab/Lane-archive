@@ -19,7 +19,7 @@ export const changelog: ChangelogEntry[] = [
     week: "Week of May 30, 2026",
     items: [
       "Started shipping Lane in public — a weekly changelog you're reading right now.",
-      "Fixed a bug where a team's Active requests and Commitments pages showed a “not found” error instead of the work in them.",
+      "Hardening the foundation so every release deploys safely.",
     ],
   },
 ];
