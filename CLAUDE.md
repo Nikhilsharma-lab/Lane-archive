@@ -967,7 +967,31 @@ As of April 2026, production `drizzle.__drizzle_migrations` is empty. Production
 - 2026-05-28: migrations 0022 + 0023 + 0024 + 0025 (GTM v1 + Phase A) had been merged to main + auto-deployed as code on May 26 + May 28 but never applied to Lane App. `user_functional_tags` table absent in production; onboarding tag picker on prod would have 500'd on the first user who hit it (no users hit it because pre-customer + every authenticated session is past onboarding). Caught via post-push schema audit after the Phase A push at `1facfc8` triggered a "verify migration applied" check. Reconciled via 4× Supabase Studio paste-and-run (~10 min). **2nd instance of post-merge-undeployed-migration drift** (April 29 #78 was 1st). The Part 19 "Pre-merge gate going forward" rule did NOT fire on either the May 26 GTM v1 merge or the May 28 Phase A merge — the gate is documented but not enforced. Tracking the gap; if a 3rd instance fires, codify as an automated CI job that queries Lane App for the latest expected migration's footprint before allowing main pushes (or set up a deploy hook that runs `drizzle-kit migrate` against Lane App on every main push, with a per-migration safety review).
 - 2026-05-28 (later): Phase B.1 push (migration 0026 `profiles.last_active_workspace_id`) **applied gate successfully** — at the polish-review stage I surfaced the apply-before-push requirement explicitly; user ran Studio paste-and-run for 0026 + the 2-column verify query returned `column_exists=true, backfill_complete=true`; only then did we push the 2 commits (`f131e8f` + `7e03733`). Vercel deploy succeeded at T+96s with no production-impact incident. **Discipline-as-documented is effective even without automation** when surfaced explicitly at the right moment (post-implementer-report, pre-push). 3rd-instance codification trigger remains armed: if a future push lands without the apply-first check firing, that's when the automated CI gate / deploy hook gets built. Until then the manual gate stays.
 
-### RLS is currently decorative — connection role bypasses policies (open: issue #71)
+### RLS role model — RESOLVED (#71 closed 2026-05-05); decision recorded 2026-05-30
+
+> **STATUS (2026-05-30): the "decorative" framing below is HISTORICAL — no longer true.**
+> Issue #71 was resolved by PR #94 (`6b4e17a`, 2026-05-05): `db/user.ts` now runs
+> `SET LOCAL ROLE authenticated` (in `withDbSession`) and `SET SESSION ROLE authenticated`
+> (in `withUserSession`), so RLS policies actually fire on the secure path. Proof:
+> `test/sql/test_issue_71_rls_role_enforcement.sql`.
+>
+> **Lane's RLS decision (recorded 2026-05-30):** deliberate **dual-path** model.
+> (1) **Secure path** — server actions via `withUserDb` / `withUserSession` /
+> `withAuthContext` — swaps to the non-superuser `authenticated` role, so RLS is the
+> enforced boundary. (2) **System/bypass path** — ~46 files importing `@/db` directly
+> (crons, auth bootstrap, system jobs, page reads that do their own app-layer auth) —
+> runs as `postgres` and bypasses RLS by design. For a pre-launch, single-workspace app
+> this is sufficient: app-layer authorization is the lock; the secure path adds DB-level
+> enforcement where it matters most.
+>
+> **Upgrade trigger (when to drain the bypass path → secure path; the #42 backlog):**
+> NOT now. Flip files to a `withUser*` helper *incrementally* whenever you touch them for
+> other reasons. Do a forced pass only at **meaningful multi-customer data** (multiple
+> workspaces with real/sensitive content) or a compliance need (SOC2 etc.) — at that point
+> DB-level defense-in-depth on every path is table stakes, not optional. It is NOT
+> "never" — it's "not yet, drained gradually, mandatory before real multi-customer data."
+
+**Historical description (true 2026-04-29 → 2026-05-05, before #71 was fixed):**
 
 `withUserDb` and `withUserSession` correctly set the `app.current_user_id` GUC, but the underlying connection (`systemDb` via `DATABASE_URL`) authenticates as the Supabase `postgres` role, which is a Postgres **SUPERUSER**. Superusers bypass RLS automatically, before any policy fires. No `SET ROLE` exists anywhere in the connection chain (`grep -rnE "SET ROLE|setRole" --include="*.ts" lib/ db/ app/` returns zero hits).
 
