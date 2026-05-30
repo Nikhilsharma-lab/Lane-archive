@@ -195,6 +195,7 @@ Commits (in order): f0a606b, 0c16d8e, b940487, fdf021e, 942f32f, f7c7396, 807e4e
 ## 2026-05-21 — Phase 1 triage Chunk 1 batch 2 close
 
 ### Changed
+- Week 1: public /changelog, intake improvements (Ship #1), report-only coverage (PR #110)
 
 - **Phase 1 triage Chunk 1 batch 2 close.** 15 next-oldest aged parking-lot items (all single-day 2026-04-19 cluster from pre-A1 cleanup session) classified against the locked rubric. Distribution: 5 DELETE + 7 POST-GTM-TRIGGER + 3 BUILD-QUEUE Phase 3. Zero MERGEs, zero QUESTIONABLEs. Heavy POST-GTM-TRIGGER skew (47%) reflects nature of pre-A1 cleanup findings — operational watch-outs with explicit triggers, not pre-customer bugs.
 - **Counter tracker:** 213 → **208** (net -5 from 5 DELETEs; no MERGEs or new bullets this batch).
