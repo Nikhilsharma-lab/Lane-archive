@@ -953,6 +953,29 @@ If Site URL is wrong (e.g., stale `http://localhost:3000` on production), every 
 
 ### Production DB schema drift (open: issue #64, actively breaking — see #78)
 
+> **STATUS UPDATE (2026-05-30): the migration LEDGER is now reconciled on both
+> Lane App and Lane Dev. The "ledger is empty / don't run drizzle-kit migrate"
+> warnings below are HISTORICAL.** A one-time baseline (`scripts/ledger-baseline.mjs`,
+> matching on `created_at` and writing only `drizzle.__drizzle_migrations`)
+> brought both databases to 28/28 recorded rows, 0 missing, 0 orphans. `drizzle-kit
+> migrate` against Lane App now runs **no** old migrations (verified no-op) and will
+> apply only genuinely-new ones. The auto-migrate workflow
+> (`.github/workflows/migrate-prod.yml`) applies migrations on every push to main that
+> touches `db/migrations/**`, gated on a `DIRECT_DATABASE_URL_PROD` secret.
+>
+> **What is NOT resolved:** this fixed the *bookkeeping* (which migrations are recorded
+> as applied), not the historical *schema content* drift. The ledger now asserts
+> 0016–0027 ran, but the prod schema was hand-patched over months rather than built by
+> those exact migration bodies. A landmark check (2026-05-30) confirmed all expected
+> objects are present (is_billing_contact, last_active_workspace_id, user_functional_tags,
+> left_at, orphaned_workspaces, the RPCs, audit_log), and prod (43 tables) matches dev
+> (44 — the extra is dev-only `sent_emails`). So the schemas are functionally aligned;
+> the historical per-statement provenance is not, and is not worth reconstructing. If a
+> future migration assumes an exact prior state that the hand-patches didn't produce,
+> reconcile that specific object then.
+
+**Historical description (true through 2026-05-29, superseded by the baseline above):**
+
 As of April 2026, production `drizzle.__drizzle_migrations` is empty. Production has 39 tables but no migration history. Parts of migration 0011 are applied (`workspace_members`) but not others (`audit_log`, `waitlist_approvals`), and 0013/0014/0015 are entirely missing (`invites.team_id`, `transfer_workspace_ownership` RPC, `profiles.left_at`, `orphaned_workspaces` view).
 
 **Do not run `drizzle-kit migrate` against production** without first reconciling. It will fail immediately with "relation already exists" on all 39 tables. Read #64 for reconciliation options before any migration-apply work on production.
