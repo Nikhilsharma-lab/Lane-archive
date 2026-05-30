@@ -7,6 +7,48 @@ All notable changes are documented here. Update this file with every PR before m
 
 ---
 
+## 2026-05-30
+
+### Changed — production migrations are now real (no more Studio paste)
+
+The longstanding migration-ledger drift (#64/#78) is resolved. Both Lane App
+(prod) and Lane Dev had reconciled *schemas* but incomplete drizzle
+`__drizzle_migrations` ledgers (prod 17 rows, dev 21, repo journal expects 28),
+which made `drizzle-kit migrate` unsafe to run — it would have tried to re-apply
+already-present migrations and crashed on "relation already exists".
+
+- New `scripts/ledger-baseline.mjs` — one-command inspect → plan → execute →
+  verify. Writes only the `drizzle.__drizzle_migrations` bookkeeping table (never
+  real schema/data), matches migrations by `created_at` so post-apply file edits
+  (0021/0022 hash drift) are handled as hash refreshes, not duplicate inserts.
+- Lane Dev baselined (7 inserts + 2 refreshes → 28/28) and Lane App baselined
+  (11 inserts + 1 refresh → 28/28, 0 missing, 0 orphans). `drizzle-kit migrate`
+  against prod verified as a no-op.
+- New `.github/workflows/migrate-prod.yml` — runs `drizzle-kit migrate` against
+  Lane App on every push to main touching `db/migrations/**`, gated on a new
+  `DIRECT_DATABASE_URL_PROD` secret. Future migrations apply themselves on deploy.
+- CLAUDE.md Part 19 "Production DB schema drift" + "RLS decorative" sections
+  updated to RESOLVED with current state (RLS dual-path decision recorded; ledger
+  baselined). Distinguishes resolved *bookkeeping* drift from historical *content*
+  drift (hand-patches), which a landmark check confirmed functionally aligned.
+
+### Incidents — prod down ~minutes after Supabase password reset (28P01)
+
+Baselining the prod ledger required Lane App's DB password, which wasn't on hand,
+so the Supabase database password was reset. The live Vercel app kept the old
+password until its env vars were updated + a cache-free redeploy completed,
+producing `password authentication failed for user "postgres"` (28P01) on
+app.uselane.app. **3rd instance of the "config fixed in one place, stale in prod"
+class** (April 29 DB password; May 17 EMAIL_FROM). Resolved by updating
+`DATABASE_URL` + `DIRECT_DATABASE_URL` (Production scope) in Vercel to the new
+password and redeploying with "Use existing Build Cache" + "Use project's Ignore
+Build Step" both unchecked (the ignore-build-step was silently canceling earlier
+redeploy attempts). No customer impact (pre-customer). Lesson reinforced: a
+Supabase password reset is a multi-surface change — reset, update Vercel, force a
+Ready redeploy, verify the site — do all four in one sitting.
+
+---
+
 ## 2026-05-28
 
 ### Incidents — 4 migrations missing in production (manually reconciled)
