@@ -953,6 +953,29 @@ If Site URL is wrong (e.g., stale `http://localhost:3000` on production), every 
 
 ### Production DB schema drift (open: issue #64, actively breaking — see #78)
 
+> **STATUS UPDATE (2026-05-30): the migration LEDGER is now reconciled on both
+> Lane App and Lane Dev. The "ledger is empty / don't run drizzle-kit migrate"
+> warnings below are HISTORICAL.** A one-time baseline (`scripts/ledger-baseline.mjs`,
+> matching on `created_at` and writing only `drizzle.__drizzle_migrations`)
+> brought both databases to 28/28 recorded rows, 0 missing, 0 orphans. `drizzle-kit
+> migrate` against Lane App now runs **no** old migrations (verified no-op) and will
+> apply only genuinely-new ones. The auto-migrate workflow
+> (`.github/workflows/migrate-prod.yml`) applies migrations on every push to main that
+> touches `db/migrations/**`, gated on a `DIRECT_DATABASE_URL_PROD` secret.
+>
+> **What is NOT resolved:** this fixed the *bookkeeping* (which migrations are recorded
+> as applied), not the historical *schema content* drift. The ledger now asserts
+> 0016–0027 ran, but the prod schema was hand-patched over months rather than built by
+> those exact migration bodies. A landmark check (2026-05-30) confirmed all expected
+> objects are present (is_billing_contact, last_active_workspace_id, user_functional_tags,
+> left_at, orphaned_workspaces, the RPCs, audit_log), and prod (43 tables) matches dev
+> (44 — the extra is dev-only `sent_emails`). So the schemas are functionally aligned;
+> the historical per-statement provenance is not, and is not worth reconstructing. If a
+> future migration assumes an exact prior state that the hand-patches didn't produce,
+> reconcile that specific object then.
+
+**Historical description (true through 2026-05-29, superseded by the baseline above):**
+
 As of April 2026, production `drizzle.__drizzle_migrations` is empty. Production has 39 tables but no migration history. Parts of migration 0011 are applied (`workspace_members`) but not others (`audit_log`, `waitlist_approvals`), and 0013/0014/0015 are entirely missing (`invites.team_id`, `transfer_workspace_ownership` RPC, `profiles.left_at`, `orphaned_workspaces` view).
 
 **Do not run `drizzle-kit migrate` against production** without first reconciling. It will fail immediately with "relation already exists" on all 39 tables. Read #64 for reconciliation options before any migration-apply work on production.
@@ -967,7 +990,31 @@ As of April 2026, production `drizzle.__drizzle_migrations` is empty. Production
 - 2026-05-28: migrations 0022 + 0023 + 0024 + 0025 (GTM v1 + Phase A) had been merged to main + auto-deployed as code on May 26 + May 28 but never applied to Lane App. `user_functional_tags` table absent in production; onboarding tag picker on prod would have 500'd on the first user who hit it (no users hit it because pre-customer + every authenticated session is past onboarding). Caught via post-push schema audit after the Phase A push at `1facfc8` triggered a "verify migration applied" check. Reconciled via 4× Supabase Studio paste-and-run (~10 min). **2nd instance of post-merge-undeployed-migration drift** (April 29 #78 was 1st). The Part 19 "Pre-merge gate going forward" rule did NOT fire on either the May 26 GTM v1 merge or the May 28 Phase A merge — the gate is documented but not enforced. Tracking the gap; if a 3rd instance fires, codify as an automated CI job that queries Lane App for the latest expected migration's footprint before allowing main pushes (or set up a deploy hook that runs `drizzle-kit migrate` against Lane App on every main push, with a per-migration safety review).
 - 2026-05-28 (later): Phase B.1 push (migration 0026 `profiles.last_active_workspace_id`) **applied gate successfully** — at the polish-review stage I surfaced the apply-before-push requirement explicitly; user ran Studio paste-and-run for 0026 + the 2-column verify query returned `column_exists=true, backfill_complete=true`; only then did we push the 2 commits (`f131e8f` + `7e03733`). Vercel deploy succeeded at T+96s with no production-impact incident. **Discipline-as-documented is effective even without automation** when surfaced explicitly at the right moment (post-implementer-report, pre-push). 3rd-instance codification trigger remains armed: if a future push lands without the apply-first check firing, that's when the automated CI gate / deploy hook gets built. Until then the manual gate stays.
 
-### RLS is currently decorative — connection role bypasses policies (open: issue #71)
+### RLS role model — RESOLVED (#71 closed 2026-05-05); decision recorded 2026-05-30
+
+> **STATUS (2026-05-30): the "decorative" framing below is HISTORICAL — no longer true.**
+> Issue #71 was resolved by PR #94 (`6b4e17a`, 2026-05-05): `db/user.ts` now runs
+> `SET LOCAL ROLE authenticated` (in `withDbSession`) and `SET SESSION ROLE authenticated`
+> (in `withUserSession`), so RLS policies actually fire on the secure path. Proof:
+> `test/sql/test_issue_71_rls_role_enforcement.sql`.
+>
+> **Lane's RLS decision (recorded 2026-05-30):** deliberate **dual-path** model.
+> (1) **Secure path** — server actions via `withUserDb` / `withUserSession` /
+> `withAuthContext` — swaps to the non-superuser `authenticated` role, so RLS is the
+> enforced boundary. (2) **System/bypass path** — ~46 files importing `@/db` directly
+> (crons, auth bootstrap, system jobs, page reads that do their own app-layer auth) —
+> runs as `postgres` and bypasses RLS by design. For a pre-launch, single-workspace app
+> this is sufficient: app-layer authorization is the lock; the secure path adds DB-level
+> enforcement where it matters most.
+>
+> **Upgrade trigger (when to drain the bypass path → secure path; the #42 backlog):**
+> NOT now. Flip files to a `withUser*` helper *incrementally* whenever you touch them for
+> other reasons. Do a forced pass only at **meaningful multi-customer data** (multiple
+> workspaces with real/sensitive content) or a compliance need (SOC2 etc.) — at that point
+> DB-level defense-in-depth on every path is table stakes, not optional. It is NOT
+> "never" — it's "not yet, drained gradually, mandatory before real multi-customer data."
+
+**Historical description (true 2026-04-29 → 2026-05-05, before #71 was fixed):**
 
 `withUserDb` and `withUserSession` correctly set the `app.current_user_id` GUC, but the underlying connection (`systemDb` via `DATABASE_URL`) authenticates as the Supabase `postgres` role, which is a Postgres **SUPERUSER**. Superusers bypass RLS automatically, before any policy fires. No `SET ROLE` exists anywhere in the connection chain (`grep -rnE "SET ROLE|setRole" --include="*.ts" lib/ db/ app/` returns zero hits).
 

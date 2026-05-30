@@ -1,0 +1,65 @@
+name: Migrate Prod
+
+# Applies pending Drizzle migrations to Lane App (production) on every push to
+# main. This replaces hand-pasting SQL into Supabase Studio — once the prod
+# ledger is baselined (scripts/ledger-baseline.mjs), drizzle-kit migrate applies
+# only genuinely new migrations and skips everything already recorded.
+#
+# Ordering: this runs in parallel with Vercel's auto-deploy. For additive
+# migrations (new tables/columns/nullable fields) that's fine — the migration
+# and the code that uses it both land within seconds, and additive schema
+# changes are backward-compatible with the briefly-still-old code. For a
+# breaking change (dropping/renaming a column the live code reads), split it
+# across two deploys (expand → contract) so neither order breaks.
+#
+# REQUIRED SECRET: DIRECT_DATABASE_URL_PROD — Lane App's session-mode (port
+# 5432 / session pooler) connection string. This is SEPARATE from the existing
+# DIRECT_DATABASE_URL secret, which points at Lane Dev. Add it under
+# Settings → Secrets and variables → Actions.
+
+on:
+  push:
+    branches: [main]
+    # Only run when migration files actually change — most pushes don't touch
+    # the schema, and re-running migrate on an up-to-date ledger is a harmless
+    # no-op anyway, but this keeps the Actions log meaningful.
+    paths:
+      - "db/migrations/**"
+      - ".github/workflows/migrate-prod.yml"
+
+# Never run two prod migrations at once.
+concurrency:
+  group: migrate-prod
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    name: Apply migrations to Lane App
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: "npm"
+      - run: npm ci
+
+      # Guard: fail loudly if the prod secret is missing rather than silently
+      # running against the wrong (or no) database.
+      - name: Verify prod connection secret is set
+        env:
+          DIRECT_DATABASE_URL_PROD: ${{ secrets.DIRECT_DATABASE_URL_PROD }}
+        run: |
+          if [ -z "$DIRECT_DATABASE_URL_PROD" ]; then
+            echo "::error::DIRECT_DATABASE_URL_PROD secret is not set. Add Lane App's session-mode connection string under repo Settings → Secrets → Actions."
+            exit 1
+          fi
+
+      - name: Apply migrations (drizzle-kit migrate)
+        env:
+          # drizzle.config.ts reads DIRECT_DATABASE_URL (falls back to
+          # DATABASE_URL). Map the prod secret onto both so migrations target
+          # Lane App regardless of which var the config picks.
+          DIRECT_DATABASE_URL: ${{ secrets.DIRECT_DATABASE_URL_PROD }}
+          DATABASE_URL: ${{ secrets.DIRECT_DATABASE_URL_PROD }}
+        run: npx drizzle-kit migrate

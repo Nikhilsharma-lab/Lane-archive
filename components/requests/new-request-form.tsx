@@ -82,12 +82,23 @@ export function NewRequestForm({ onClose, projects }: Props) {
         }),
       });
 
+      if (res.status === 429) {
+        setPreflightError(
+          "You're submitting a lot right now. Wait a moment, then press Submit again."
+        );
+        return null;
+      }
       if (!res.ok) throw new Error("preflight_failed");
       const data: PreflightResult = await res.json();
       setPreflight(data);
       return data;
     } catch {
-      setPreflightError("Quality check failed — please try again");
+      // Network error or AI service down (500). This is not the user's
+      // fault — the request text is fine, the classifier is temporarily
+      // unavailable. Make it clearly retryable rather than a dead end.
+      setPreflightError(
+        "The AI check is temporarily unavailable — your request is fine. Press Submit to try again."
+      );
       return null;
     } finally {
       setPreflightLoading(false);
