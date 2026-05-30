@@ -19,7 +19,8 @@ export const changelog: ChangelogEntry[] = [
     week: "Week of May 30, 2026",
     items: [
       "Started shipping Lane in public — a weekly changelog you're reading right now.",
-      "Hardening the foundation so every release deploys safely.",
+      "You can now submit a request straight from a team's empty Active requests page — no more hunting for where to start.",
+      "If the AI intake check is briefly unavailable, submitting now tells you clearly and lets you retry, instead of failing silently.",
     ],
   },
 ];

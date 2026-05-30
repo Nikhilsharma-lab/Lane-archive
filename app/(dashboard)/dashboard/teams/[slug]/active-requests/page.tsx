@@ -10,6 +10,7 @@ import {
 import { and, eq, inArray, desc } from "drizzle-orm";
 import { CompactRequestRow } from "@/components/dashboard/request-card";
 import { PhaseFilter } from "@/components/requests/phase-filter";
+import { NewRequestCta } from "@/components/requests/new-request-cta";
 
 // "Active" on this page means in-progress work — Predesign or Design.
 // Build (dev) and Track phases are intentionally excluded: dev work lives
@@ -143,9 +144,18 @@ export default async function ActiveRequestsPage({
                 This team&apos;s queue is clear.
               </h3>
               <p className="text-sm text-muted-foreground max-w-md mx-auto">
-                Nothing is in Predesign or Design right now. New requests will
-                show up here once they enter the pipeline.
+                Nothing is in Predesign or Design right now. Submit a request to
+                get the first piece of work into the pipeline.
               </p>
+              <div className="pt-1">
+                <NewRequestCta
+                  project={{
+                    id: team.id,
+                    name: team.name,
+                    color: team.color,
+                  }}
+                />
+              </div>
             </>
           )}
         </div>
