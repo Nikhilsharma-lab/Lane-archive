@@ -197,6 +197,13 @@
       "when": 1780029160506,
       "tag": "0027_create_additional_workspace",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1780214563239,
+      "tag": "0028_user_functional_tags_rls_policies",
+      "breakpoints": true
     }
   ]
 }
