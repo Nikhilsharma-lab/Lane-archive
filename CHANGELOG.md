@@ -11,6 +11,7 @@ All notable changes are documented here. Update this file with every PR before m
 
 ### Changed
 - Fix revoke-invite blocking workspace owners with "Admin only" (PR #111)
+- Fix onboarding 500: add RLS policies for user_functional_tags (migration 0028) (PR #113)
 
 
 ## 2026-05-30
