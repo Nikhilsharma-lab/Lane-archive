@@ -7,6 +7,12 @@ All notable changes are documented here. Update this file with every PR before m
 
 ---
 
+## 2026-05-31
+
+### Changed
+- Fix revoke-invite blocking workspace owners with "Admin only" (PR #111)
+
+
 ## 2026-05-30
 
 ### Changed — production migrations are now real (no more Studio paste)
