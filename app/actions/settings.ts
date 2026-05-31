@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { withUserDb } from "@/db/user";
-import { profiles, organizations, invites } from "@/db/schema";
+import { profiles, organizations, invites, workspaceMembers } from "@/db/schema";
 import { eq, and, ne, count } from "drizzle-orm";
 
 // ─── Profile ────────────────────────────────────────────────────────────────
@@ -117,7 +117,30 @@ export async function revokeInvite(inviteId: string) {
 
   return withUserDb(user.id, async (db) => {
     const [me] = await db.select().from(profiles).where(eq(profiles.id, user.id));
-    if (!me || me.role !== "admin") return { error: "Admin only" };
+    if (!me) return { error: "Not authenticated" };
+
+    // Authorize on STRUCTURAL workspace role (workspace_members.role), not the
+    // functional profile.role. Same fix as createInvite (app/actions/invites.ts)
+    // and the (u)/(af) sidebar+invite-gate fixes: a workspace owner whose
+    // functional profile.role is 'lead' has structural authority to revoke
+    // invites, but the old `profile.role !== "admin"` check wrongly blocked them
+    // with "Admin only". owner + admin are the structural roles that may revoke.
+    const [wsMembership] = await db
+      .select({ role: workspaceMembers.role })
+      .from(workspaceMembers)
+      .where(
+        and(
+          eq(workspaceMembers.workspaceId, me.orgId),
+          eq(workspaceMembers.userId, me.id),
+        ),
+      )
+      .limit(1);
+    const isWorkspacePrivileged =
+      wsMembership?.role === "owner" || wsMembership?.role === "admin";
+
+    if (!isWorkspacePrivileged) {
+      return { error: "Only workspace owners and admins can revoke invites." };
+    }
 
     await db
       .delete(invites)
