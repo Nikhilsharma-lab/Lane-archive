@@ -143,40 +143,48 @@ export function WorkspaceSwitcher({
       <SidebarMenu>
         <SidebarMenuItem>
           <DropdownMenu>
+            {/*
+              Base UI's MenuTrigger defaults nativeButton:true (expects to BE a
+              <button>). The previous code NESTED a SidebarMenuButton (which
+              renders a <div>) as the trigger's child, producing an invalid
+              composition (a div where a button is expected) → Base UI error #31,
+              white-screen crash on open. Fix: merge the trigger INTO the
+              SidebarMenuButton via the `render` prop (the proven pattern from
+              user-menu.tsx) and set nativeButton={false} since the rendered
+              element is a div, not a native button.
+            */}
             <DropdownMenuTrigger
               disabled={isPending}
               data-testid="workspace-switcher-trigger"
+              nativeButton={false}
+              render={
+                <SidebarMenuButton size="lg" className="gap-3" render={<div />} />
+              }
             >
-              <SidebarMenuButton
-                size="lg"
-                className="gap-3"
-                render={<div />}
-              >
-                <div className="flex size-7 items-center justify-center rounded-md bg-primary text-primary-foreground text-[11px] font-bold shrink-0">
-                  {currentName.charAt(0).toUpperCase()}
-                </div>
-                <div className="flex flex-col gap-0.5 leading-none">
-                  <span className="font-semibold text-sm tracking-tight">
-                    {currentName}
+              <div className="flex size-7 items-center justify-center rounded-md bg-primary text-primary-foreground text-[11px] font-bold shrink-0">
+                {currentName.charAt(0).toUpperCase()}
+              </div>
+              <div className="flex flex-col gap-0.5 leading-none">
+                <span className="font-semibold text-sm tracking-tight">
+                  {currentName}
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <Badge
+                    variant="outline"
+                    className="h-4 text-[9px] px-1.5 font-mono"
+                  >
+                    {orgPlan}
+                  </Badge>
+                  <span className="text-[10px] text-muted-foreground font-mono">
+                    {activeCount} active
                   </span>
-                  <span className="flex items-center gap-1.5">
-                    <Badge
-                      variant="outline"
-                      className="h-4 text-[9px] px-1.5 font-mono"
-                    >
-                      {orgPlan}
-                    </Badge>
-                    <span className="text-[10px] text-muted-foreground font-mono">
-                      {activeCount} active
-                    </span>
-                  </span>
-                </div>
-                {isPending ? (
-                  <Spinner className="ml-auto size-4 text-muted-foreground" />
-                ) : (
-                  <ChevronsUpDown className="ml-auto size-4 text-muted-foreground" />
-                )}
-              </SidebarMenuButton>
+                </span>
+              </div>
+              {isPending ? (
+                <Spinner className="ml-auto size-4 text-muted-foreground" />
+              ) : (
+                <ChevronsUpDown className="ml-auto size-4 text-muted-foreground" />
+              )}
             </DropdownMenuTrigger>
             <DropdownMenuContent
               align="start"
