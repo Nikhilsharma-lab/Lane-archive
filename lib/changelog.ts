@@ -18,9 +18,10 @@ export const changelog: ChangelogEntry[] = [
   {
     week: "Week of May 30, 2026",
     items: [
-      "Started shipping Lane in public — a weekly changelog you're reading right now.",
-      "You can now submit a request straight from a team's empty Active requests page — no more hunting for where to start.",
-      "If the AI intake check is briefly unavailable, submitting now tells you clearly and lets you retry, instead of failing silently.",
+      "You can now start a new request right from a team's Active requests page — when the queue is empty, there's a clear button to add the first one, so you never have to hunt for where work begins.",
+      "Submitting a request is more forgiving: if the AI quality check is briefly unavailable, you'll see a clear message and can simply try again, instead of hitting a dead end.",
+      "Workspace owners can once again revoke pending invites — a permission check was wrongly blocking them.",
+      "We started sharing what we ship, every week, right here. This is the first entry.",
     ],
   },
 ];
