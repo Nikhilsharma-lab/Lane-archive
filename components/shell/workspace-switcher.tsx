@@ -21,6 +21,7 @@ import type { AvailableWorkspace } from "@/lib/auth-context";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
@@ -28,7 +29,6 @@ import {
 } from "@/components/ui/dropdown-menu";
 import {
   SidebarMenu,
-  SidebarMenuButton,
   SidebarMenuItem,
 } from "@/components/ui/sidebar";
 import { Badge } from "@/components/ui/badge";
@@ -143,40 +143,49 @@ export function WorkspaceSwitcher({
       <SidebarMenu>
         <SidebarMenuItem>
           <DropdownMenu>
+            {/*
+              Base UI's DropdownMenuTrigger renders a button and merges into
+              the element passed to its `render` prop. The trigger's render
+              target must be a PLAIN element — NOT another Base UI render-based
+              component. The original code nested a SidebarMenuButton (which is
+              itself built on Base UI `useRender`) inside the trigger; that
+              double-useRender composition threw Base UI error #31 → white-screen
+              crash on open. A first fix attempt (passing SidebarMenuButton via
+              `render`) kept the same double-render and still crashed.
+
+              Correct fix (matches the working group-by-dropdown.tsx pattern):
+              render a plain <button> styled like the sidebar tile, with the
+              content as the trigger's children. No nested render-component.
+            */}
             <DropdownMenuTrigger
               disabled={isPending}
               data-testid="workspace-switcher-trigger"
+              className="flex w-full items-center gap-3 overflow-hidden rounded-[calc(var(--radius-sm)+2px)] p-2 h-12 text-left outline-hidden transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring disabled:pointer-events-none disabled:opacity-50"
             >
-              <SidebarMenuButton
-                size="lg"
-                className="gap-3"
-                render={<div />}
-              >
-                <div className="flex size-7 items-center justify-center rounded-md bg-primary text-primary-foreground text-[11px] font-bold shrink-0">
-                  {currentName.charAt(0).toUpperCase()}
-                </div>
-                <div className="flex flex-col gap-0.5 leading-none">
-                  <span className="font-semibold text-sm tracking-tight">
-                    {currentName}
+              <div className="flex size-7 items-center justify-center rounded-md bg-primary text-primary-foreground text-[11px] font-bold shrink-0">
+                {currentName.charAt(0).toUpperCase()}
+              </div>
+              <div className="flex flex-col gap-0.5 leading-none">
+                <span className="font-semibold text-sm tracking-tight">
+                  {currentName}
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <Badge
+                    variant="outline"
+                    className="h-4 text-[9px] px-1.5 font-mono"
+                  >
+                    {orgPlan}
+                  </Badge>
+                  <span className="text-[10px] text-muted-foreground font-mono">
+                    {activeCount} active
                   </span>
-                  <span className="flex items-center gap-1.5">
-                    <Badge
-                      variant="outline"
-                      className="h-4 text-[9px] px-1.5 font-mono"
-                    >
-                      {orgPlan}
-                    </Badge>
-                    <span className="text-[10px] text-muted-foreground font-mono">
-                      {activeCount} active
-                    </span>
-                  </span>
-                </div>
-                {isPending ? (
-                  <Spinner className="ml-auto size-4 text-muted-foreground" />
-                ) : (
-                  <ChevronsUpDown className="ml-auto size-4 text-muted-foreground" />
-                )}
-              </SidebarMenuButton>
+                </span>
+              </div>
+              {isPending ? (
+                <Spinner className="ml-auto size-4 text-muted-foreground" />
+              ) : (
+                <ChevronsUpDown className="ml-auto size-4 text-muted-foreground" />
+              )}
             </DropdownMenuTrigger>
             <DropdownMenuContent
               align="start"
@@ -215,15 +224,22 @@ export function WorkspaceSwitcher({
                   );
                 })
               ) : (
-                <DropdownMenuLabel
-                  data-testid="workspace-switcher-solo-label"
-                  className="flex items-center gap-2 text-xs text-muted-foreground"
-                >
-                  <Building2 className="size-3.5 shrink-0" />
-                  <span className="truncate" title={currentName}>
-                    {currentName}
-                  </span>
-                </DropdownMenuLabel>
+                // DropdownMenuLabel maps to Base UI's Menu.GroupLabel, which
+                // MUST be inside a Menu.Group — otherwise it throws Base UI
+                // error #31 ("MenuGroupContext is missing") and white-screens.
+                // This fired on the solo-user branch (the common case). Wrap
+                // the label in DropdownMenuGroup to provide the required context.
+                <DropdownMenuGroup>
+                  <DropdownMenuLabel
+                    data-testid="workspace-switcher-solo-label"
+                    className="flex items-center gap-2 text-xs text-muted-foreground"
+                  >
+                    <Building2 className="size-3.5 shrink-0" />
+                    <span className="truncate" title={currentName}>
+                      {currentName}
+                    </span>
+                  </DropdownMenuLabel>
+                </DropdownMenuGroup>
               )}
 
               <DropdownMenuSeparator />
