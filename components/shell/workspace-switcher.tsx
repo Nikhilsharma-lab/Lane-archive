@@ -28,7 +28,6 @@ import {
 } from "@/components/ui/dropdown-menu";
 import {
   SidebarMenu,
-  SidebarMenuButton,
   SidebarMenuItem,
 } from "@/components/ui/sidebar";
 import { Badge } from "@/components/ui/badge";
@@ -144,22 +143,23 @@ export function WorkspaceSwitcher({
         <SidebarMenuItem>
           <DropdownMenu>
             {/*
-              Base UI's MenuTrigger defaults nativeButton:true (expects to BE a
-              <button>). The previous code NESTED a SidebarMenuButton (which
-              renders a <div>) as the trigger's child, producing an invalid
-              composition (a div where a button is expected) → Base UI error #31,
-              white-screen crash on open. Fix: merge the trigger INTO the
-              SidebarMenuButton via the `render` prop (the proven pattern from
-              user-menu.tsx) and set nativeButton={false} since the rendered
-              element is a div, not a native button.
+              Base UI's DropdownMenuTrigger renders a button and merges into
+              the element passed to its `render` prop. The trigger's render
+              target must be a PLAIN element — NOT another Base UI render-based
+              component. The original code nested a SidebarMenuButton (which is
+              itself built on Base UI `useRender`) inside the trigger; that
+              double-useRender composition threw Base UI error #31 → white-screen
+              crash on open. A first fix attempt (passing SidebarMenuButton via
+              `render`) kept the same double-render and still crashed.
+
+              Correct fix (matches the working group-by-dropdown.tsx pattern):
+              render a plain <button> styled like the sidebar tile, with the
+              content as the trigger's children. No nested render-component.
             */}
             <DropdownMenuTrigger
               disabled={isPending}
               data-testid="workspace-switcher-trigger"
-              nativeButton={false}
-              render={
-                <SidebarMenuButton size="lg" className="gap-3" render={<div />} />
-              }
+              className="flex w-full items-center gap-3 overflow-hidden rounded-[calc(var(--radius-sm)+2px)] p-2 h-12 text-left outline-hidden transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring disabled:pointer-events-none disabled:opacity-50"
             >
               <div className="flex size-7 items-center justify-center rounded-md bg-primary text-primary-foreground text-[11px] font-bold shrink-0">
                 {currentName.charAt(0).toUpperCase()}
