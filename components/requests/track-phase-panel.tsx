@@ -46,13 +46,13 @@ export function TrackPhasePanel({
 }: Props) {
   const router = useRouter();
   const [actual, setActual] = useState(impactActual ?? "");
+  const [actualNumeric, setActualNumeric] = useState("");
   const [optimisticActual, setOptimisticActual] = useState<string | null>(impactActual);
   const [notes, setNotes] = useState("");
   const [variancePercent, setVariancePercent] = useState<number | null>(initialVariancePercent);
   const [measuredAt, setMeasuredAt] = useState<Date | null>(null);
   const [priorCalibrations, setPriorCalibrations] = useState<PriorCalibration[]>([]);
   const [saving, setSaving] = useState(false);
-  const [completing, setCompleting] = useState(false);
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -70,6 +70,9 @@ export function TrackPhasePanel({
           if (data.record.measuredAt) {
             setMeasuredAt(new Date(data.record.measuredAt));
           }
+          if (data.record.actualValueNumeric != null) {
+            setActualNumeric(String(data.record.actualValueNumeric));
+          }
         }
       })
       .catch((err) =>
@@ -86,7 +89,8 @@ export function TrackPhasePanel({
       );
   }, [requestId]);
 
-  async function handleSave() {
+  // Unified save: creates impact_records row + sets terminal state in one call
+  async function handleSaveAndComplete() {
     if (!actual.trim()) return;
     const previousActual = optimisticActual;
     const previousVariance = variancePercent;
@@ -94,11 +98,13 @@ export function TrackPhasePanel({
     setError(null);
     setSaving(true);
     try {
+      const numVal = actualNumeric.trim() ? Number(actualNumeric.trim()) : null;
       const res = await fetch(`/api/requests/${requestId}/impact-record`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           actualValue: actual.trim(),
+          actualValueNumeric: numVal != null && !isNaN(numVal) ? numVal : undefined,
           notes: notes.trim() || undefined,
         }),
       });
@@ -121,21 +127,6 @@ export function TrackPhasePanel({
       setError("Network error");
     } finally {
       setSaving(false);
-    }
-  }
-
-  async function markComplete() {
-    setCompleting(true);
-    setError(null);
-    try {
-      const res = await fetch(`/api/requests/${requestId}/advance-phase`, { method: "POST" });
-      const data = await res.json();
-      if (!res.ok) setError(data.error ?? "Failed to complete");
-      else router.refresh();
-    } catch {
-      setError("Network error");
-    } finally {
-      setCompleting(false);
     }
   }
 
@@ -229,13 +220,29 @@ export function TrackPhasePanel({
               )}
               {showInput && (
                 <>
-                  <Input
-                    type="text"
-                    value={actual}
-                    onChange={(e) => setActual(e.target.value)}
-                    placeholder="e.g. +4.2% retention"
-                    inputSize="sm"
-                  />
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="text-[10px] text-muted-foreground mb-0.5 block">Value</label>
+                      <Input
+                        type="number"
+                        step="any"
+                        value={actualNumeric}
+                        onChange={(e) => setActualNumeric(e.target.value)}
+                        placeholder="e.g. 4.2"
+                        inputSize="sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] text-muted-foreground mb-0.5 block">Description</label>
+                      <Input
+                        type="text"
+                        value={actual}
+                        onChange={(e) => setActual(e.target.value)}
+                        placeholder="e.g. +4.2% retention"
+                        inputSize="sm"
+                      />
+                    </div>
+                  </div>
                   <Textarea
                     value={notes}
                     onChange={(e) => setNotes(e.target.value)}
@@ -245,12 +252,12 @@ export function TrackPhasePanel({
                   />
                   <div className="flex items-center gap-2">
                     <Button
-                      variant="outline"
+                      variant="default"
                       size="sm"
-                      onClick={handleSave}
+                      onClick={handleSaveAndComplete}
                       disabled={!actual.trim() || saving}
                     >
-                      {saving ? "Saving..." : optimisticActual ? "Save changes" : "Save"}
+                      {saving ? "Saving..." : "Log impact"}
                     </Button>
                     {editing && (
                       <Button
@@ -296,22 +303,6 @@ export function TrackPhasePanel({
               </p>
             )}
           </div>
-        )}
-
-        {/* Mark complete */}
-        {!isComplete && optimisticActual && !editing && (
-          <Button
-            variant="default"
-            size="sm"
-            onClick={markComplete}
-            disabled={completing}
-            className="flex items-center gap-2"
-          >
-            {completing && (
-              <span className="w-3 h-3 border border-primary-foreground border-t-transparent rounded-full animate-spin" />
-            )}
-            Mark complete
-          </Button>
         )}
 
         {isComplete && (

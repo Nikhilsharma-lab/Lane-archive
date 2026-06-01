@@ -4,6 +4,7 @@ import {
   text,
   timestamp,
   integer,
+  numeric,
   jsonb,
   pgEnum,
   boolean,
@@ -107,8 +108,10 @@ export const requests = pgTable("requests", {
   figmaUrl: text("figma_url"),
   // Impact loop — PM enters prediction at intake, logs actual after ship
   impactMetric: text("impact_metric"),       // e.g. "checkout conversion rate"
-  impactPrediction: text("impact_prediction"), // e.g. "5% improvement"
-  impactActual: text("impact_actual"),        // logged after ship
+  impactPrediction: text("impact_prediction"), // e.g. "5% improvement" (display text)
+  impactPredictedValue: numeric("impact_predicted_value"), // numeric value (e.g. 5)
+  impactActual: text("impact_actual"),        // logged after ship (display text)
+  impactActualValue: numeric("impact_actual_value"),       // numeric actual value
   impactLoggedAt: timestamp("impact_logged_at", { withTimezone: true }),
   deadlineAt: timestamp("deadline_at", { withTimezone: true }),
 

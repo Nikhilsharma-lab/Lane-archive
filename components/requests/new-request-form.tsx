@@ -143,6 +143,7 @@ export function NewRequestForm({ onClose, projects }: Props) {
       figmaUrl: form.get("figmaUrl") || null,
       impactMetric: form.get("impactMetric") || null,
       impactPrediction: form.get("impactPrediction") || null,
+      impactPredictedValue: form.get("impactPredictedValue") ? Number(form.get("impactPredictedValue")) : null,
       deadlineAt: form.get("deadlineAt") || null,
       goLiveDate: goLiveDate || null,
       impactDueDate: impactDueDate || null,
@@ -353,7 +354,7 @@ export function NewRequestForm({ onClose, projects }: Props) {
                   <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide mb-0.5">Impact prediction</p>
                   <p className="text-[11px] text-muted-foreground/60">What metric will this move, and by how much?</p>
                 </div>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-3 gap-3">
                   <div>
                     <Label className="block text-xs font-medium text-muted-foreground mb-1">Metric</Label>
                     <Input
@@ -364,7 +365,17 @@ export function NewRequestForm({ onClose, projects }: Props) {
                     />
                   </div>
                   <div>
-                    <Label className="block text-xs font-medium text-muted-foreground mb-1">Prediction</Label>
+                    <Label className="block text-xs font-medium text-muted-foreground mb-1">Value</Label>
+                    <Input
+                      name="impactPredictedValue"
+                      type="number"
+                      step="any"
+                      className="w-full bg-background rounded-lg px-3 py-2 h-auto text-sm"
+                      placeholder="e.g. 5"
+                    />
+                  </div>
+                  <div>
+                    <Label className="block text-xs font-medium text-muted-foreground mb-1">Description</Label>
                     <Input
                       name="impactPrediction"
                       type="text"
