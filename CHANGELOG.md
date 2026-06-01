@@ -7,6 +7,12 @@ All notable changes are documented here. Update this file with every PR before m
 
 ---
 
+## 2026-06-01
+
+### Changed
+- Fix workspace switcher white-screen crash (Base UI error #31) (PR #114)
+
+
 ## 2026-05-31
 
 ### Changed
