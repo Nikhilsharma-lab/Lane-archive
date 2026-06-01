@@ -286,6 +286,7 @@ export function DetailDock({ profileRole = "member", isTestUser = false }: { pro
                   phase={request.phase}
                   kanbanState={request.kanbanState ?? null}
                   trackStage={request.trackStage ?? null}
+                  closedAt={request.closedAt ? String(request.closedAt) : null}
                   workspaceDesigners={enriched.workspaceDesigners ?? []}
                   isAdmin={enriched.isCurrentUserAdmin ?? false}
                 />

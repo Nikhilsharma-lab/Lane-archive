@@ -9,6 +9,7 @@ import {
   markInProgress,
   markDone,
   markLaunched,
+  closeRequest,
 } from "@/app/actions/lifecycle";
 
 // Phase 7 — phase-aware action panel rendering the next legal lifecycle
@@ -20,7 +21,8 @@ import {
 //   IN_PROGRESS   → assigned designer sees "Mark done"
 //   DONE          → PM (requester) sees "Mark launched"
 //   LAUNCHED      → (impact logging handled by TrackPhasePanel below)
-//   IMPACT_MARKED → terminal message
+//   IMPACT_LOGGED → PM sees "Close request" button; others see waiting message
+//   CLOSED        → terminal message (closedAt set)
 //
 // Returns null when the viewer has no legal action at the current state,
 // keeping the detail-dock clean.
@@ -43,6 +45,7 @@ interface Props {
   phase: Phase;
   kanbanState: KanbanState;
   trackStage: TrackStage;
+  closedAt: string | null;
   workspaceDesigners: Designer[];
   isAdmin: boolean;
 }
@@ -57,6 +60,7 @@ export function LifecycleActions({
   phase,
   kanbanState,
   trackStage,
+  closedAt,
   workspaceDesigners,
   isAdmin,
 }: Props) {
@@ -173,11 +177,38 @@ export function LifecycleActions({
   // No action button needed here; the PM uses the Track panel's "Log impact" form.
   // (Unified in feat/numeric-impact to ensure impact_records row is always created.)
 
-  // IMPACT_MARKED — terminal state
-  if (phase === "track" && trackStage === "complete") {
+  // CLOSED — terminal state (closedAt is set)
+  if (closedAt) {
     return (
       <div className="text-sm text-muted-foreground">
-        Impact recorded. This request is complete.
+        Closed. Impact recorded and request complete.
+      </div>
+    );
+  }
+
+  // IMPACT LOGGED, NOT YET CLOSED — PM can close the request
+  if (phase === "track" && trackStage === "complete") {
+    if (isPM) {
+      return (
+        <div className="space-y-2">
+          {error && <p className="text-sm text-destructive">{error}</p>}
+          <p className="text-sm text-muted-foreground">
+            Impact recorded. Ready to close.
+          </p>
+          <Button
+            type="button"
+            variant="default"
+            onClick={() => run(closeRequest(requestId))}
+            disabled={busy}
+          >
+            {busy ? "Closing..." : "Close request"}
+          </Button>
+        </div>
+      );
+    }
+    return (
+      <div className="text-sm text-muted-foreground">
+        Impact recorded. Waiting for the requester to close.
       </div>
     );
   }

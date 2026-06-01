@@ -153,7 +153,9 @@ export async function POST(
       });
     }
 
-    // Sync back to requests table + set terminal state
+    // Sync back to requests table — mark measurement complete but leave request OPEN.
+    // The request stays active (status unchanged) until the requester explicitly closes
+    // it via the closeRequest action, which sets closedAt + status = "shipped".
     await db
       .update(requests)
       .set({
@@ -161,7 +163,6 @@ export async function POST(
         impactActualValue: actualNum != null ? String(actualNum) : null,
         impactLoggedAt: new Date(),
         trackStage: "complete",
-        status: "shipped",
         updatedAt: new Date(),
       })
       .where(eq(requests.id, requestId));

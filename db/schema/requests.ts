@@ -143,6 +143,7 @@ export const requests = pgTable("requests", {
   goLiveDate: timestamp("go_live_date", { withTimezone: true }),
   impactDueDate: timestamp("impact_due_date", { withTimezone: true }),
   launchedAt: timestamp("launched_at", { withTimezone: true }),
+  closedAt: timestamp("closed_at", { withTimezone: true }), // set by requester after impact logged; NULL = open
 
   // GTM v1 — gate-override metadata when admin bypasses the AI intake gate
   gateOverriddenBy: uuid("gate_overridden_by").references(() => profiles.id),

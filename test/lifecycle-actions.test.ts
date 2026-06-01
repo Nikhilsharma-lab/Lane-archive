@@ -15,6 +15,7 @@ vi.mock("@/db/schema", () => ({
   requests: { id: "id" },
   profiles: { id: "id" },
   auditLog: {},
+  workspaceMembers: { workspaceId: "workspace_id", userId: "user_id", role: "role" },
 }));
 vi.mock("@/lib/notifications", () => ({
   createNotification: vi.fn(),
@@ -26,7 +27,7 @@ import {
   markInProgress,
   markDone,
   markLaunched,
-  markImpact,
+  closeRequest,
 } from "@/app/actions/lifecycle";
 
 describe("lifecycle actions — unauthenticated", () => {
@@ -63,26 +64,10 @@ describe("lifecycle actions — unauthenticated", () => {
     });
   });
 
-  it("markImpact returns Unauthorized", async () => {
-    expect(await markImpact("r1", "good lift")).toEqual({
+  it("closeRequest returns Unauthorized", async () => {
+    expect(await closeRequest("r1")).toEqual({
       error: "Unauthorized",
       status: 401,
-    });
-  });
-});
-
-describe("markImpact — input validation", () => {
-  beforeEach(() => mockSupabaseGetUser.mockReset());
-
-  it("returns error when impactActual is empty", async () => {
-    expect(await markImpact("r1", "")).toEqual({
-      error: "Describe the impact you observed.",
-    });
-  });
-
-  it("returns error when impactActual is whitespace", async () => {
-    expect(await markImpact("r1", "   ")).toEqual({
-      error: "Describe the impact you observed.",
     });
   });
 });
