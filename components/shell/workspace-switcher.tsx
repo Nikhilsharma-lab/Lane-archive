@@ -21,6 +21,7 @@ import type { AvailableWorkspace } from "@/lib/auth-context";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
@@ -223,15 +224,22 @@ export function WorkspaceSwitcher({
                   );
                 })
               ) : (
-                <DropdownMenuLabel
-                  data-testid="workspace-switcher-solo-label"
-                  className="flex items-center gap-2 text-xs text-muted-foreground"
-                >
-                  <Building2 className="size-3.5 shrink-0" />
-                  <span className="truncate" title={currentName}>
-                    {currentName}
-                  </span>
-                </DropdownMenuLabel>
+                // DropdownMenuLabel maps to Base UI's Menu.GroupLabel, which
+                // MUST be inside a Menu.Group — otherwise it throws Base UI
+                // error #31 ("MenuGroupContext is missing") and white-screens.
+                // This fired on the solo-user branch (the common case). Wrap
+                // the label in DropdownMenuGroup to provide the required context.
+                <DropdownMenuGroup>
+                  <DropdownMenuLabel
+                    data-testid="workspace-switcher-solo-label"
+                    className="flex items-center gap-2 text-xs text-muted-foreground"
+                  >
+                    <Building2 className="size-3.5 shrink-0" />
+                    <span className="truncate" title={currentName}>
+                      {currentName}
+                    </span>
+                  </DropdownMenuLabel>
+                </DropdownMenuGroup>
               )}
 
               <DropdownMenuSeparator />
