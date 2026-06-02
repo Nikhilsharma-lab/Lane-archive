@@ -36,9 +36,13 @@ export async function GET() {
       .from(impactRecords)
       .where(inArray(impactRecords.requestId, orgReqIds));
 
+    // Index requests by id once — avoids O(records × requests) linear scans in
+    // both the grouping loop below and the `recent` map further down.
+    const requestsById = new Map(orgRequests.map((r) => [r.id, r]));
+
     const byPm: Record<string, typeof allRecords> = {};
     for (const rec of allRecords) {
-      const req = orgRequests.find((r) => r.id === rec.requestId);
+      const req = requestsById.get(rec.requestId);
       // Key by the request's requester (the PM who entered the prediction at
       // intake), NOT the impact logger (rec.pmId). canRecordImpact lets any PM
       // log impact on another PM's request, so rec.pmId can diverge from
@@ -81,7 +85,7 @@ export async function GET() {
             : "under_optimistic";
 
         const recent = measured.slice(-5).reverse().map((r) => {
-          const req = orgRequests.find((req) => req.id === r.requestId);
+          const req = requestsById.get(r.requestId);
           return {
             requestId: r.requestId,
             requestTitle: req?.title ?? "Unknown request",
