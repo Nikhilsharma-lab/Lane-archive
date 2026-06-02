@@ -7,6 +7,12 @@ All notable changes are documented here. Update this file with every PR before m
 
 ---
 
+## 2026-06-02
+
+### Added
+- numeric impact values + unified impact logging (PR #115)
+
+
 ## 2026-06-01
 
 ### Changed
