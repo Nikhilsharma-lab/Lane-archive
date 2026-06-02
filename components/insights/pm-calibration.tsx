@@ -25,6 +25,7 @@ interface LegacyCalibration {
   trend: "improving" | "worsening" | "stable";
   label: VarianceLabel;
   recent: RecentPrediction[];
+  openCount?: number;
 }
 
 interface Props {
@@ -56,6 +57,7 @@ type DisplayEntry = {
   label: VarianceLabel;
   recent: RecentPrediction[];
   note?: string;
+  openCount?: number;
 };
 
 function fromCoachingNote(c: PmCoachingNote): DisplayEntry {
@@ -135,7 +137,9 @@ export function PmCalibration({ coaching }: Props) {
                   </span>
                 </div>
                 <p className="text-xs text-muted-foreground/60 mt-0.5">
-                  {c.predictionCount} prediction{c.predictionCount !== 1 ? "s" : ""} · {cfg.description}
+                  {c.predictionCount} prediction{c.predictionCount !== 1 ? "s" : ""}
+                  {c.openCount !== undefined ? ` · ${c.openCount} open request${c.openCount !== 1 ? "s" : ""}` : ""}
+                  {" · "}{cfg.description}
                 </p>
               </div>
               <div className="shrink-0 text-right">

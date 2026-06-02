@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { withUserDb } from "@/db/user";
 import { profiles, impactRecords, requests } from "@/db/schema";
 import { eq, inArray } from "drizzle-orm";
+import { getOpenRequestCountsByPM } from "@/lib/impact/open-count";
 
 export async function GET() {
   const supabase = await createClient();
@@ -22,6 +23,10 @@ export async function GET() {
       .select()
       .from(requests)
       .where(eq(requests.orgId, profile.orgId));
+
+    // Per-PM open-request counts (phase IN dev/track AND not closed) — the
+    // "in the PM's court" workload signal, shown next to calibration data.
+    const openCounts = await getOpenRequestCountsByPM(db, profile.orgId);
 
     const orgReqIds = orgRequests.map((r) => r.id);
     if (!orgReqIds.length) return NextResponse.json({ calibrations: [] });
@@ -90,6 +95,7 @@ export async function GET() {
           trend,
           label,
           recent,
+          openCount: openCounts.get(pmId) ?? 0,
         };
       })
       .filter(Boolean)
