@@ -2,6 +2,7 @@
 
 import { useState, useRef } from "react";
 import { useRouter } from "next/navigation";
+import { ChevronDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
 import { Input } from "@/components/ui/input";
@@ -10,6 +11,11 @@ import { Textarea } from "@/components/ui/textarea";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Badge } from "@/components/ui/badge";
 import { SectionLabel } from "@/components/ui/section-label";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
 import { GateBlockPanel } from "./gate-block-panel";
 import { requestGateOverride } from "@/app/actions/gate-override";
 
@@ -28,6 +34,17 @@ interface PreflightResult {
   extractedSolution: string | null;
 }
 
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/** Builds the collapsed toggle label, e.g. "7 issues · 7 suggestions". */
+function detailCountsLabel(p: PreflightResult): string {
+  const parts: string[] = [];
+  if (p.qualityFlags.length) parts.push(plural(p.qualityFlags.length, "issue"));
+  if (p.suggestions.length) parts.push(plural(p.suggestions.length, "suggestion"));
+  if (p.potentialDuplicates.length) parts.push(plural(p.potentialDuplicates.length, "possible duplicate"));
+  return parts.join(" · ");
+}
+
 export function NewRequestForm({ onClose, projects }: Props) {
   const router = useRouter();
   const formRef = useRef<HTMLFormElement>(null);
@@ -39,6 +56,10 @@ export function NewRequestForm({ onClose, projects }: Props) {
   const [preflightLoading, setPreflightLoading] = useState(false);
   const [preflightError, setPreflightError] = useState<string | null>(null);
   const [showIntakeGate, setShowIntakeGate] = useState(false);
+  // Quality-panel details (issues + suggestions) collapsed by default — the
+  // panel shows only score + verdict until the user opts in. Controlled so the
+  // chevron + View/Hide label are driven by React, not a CSS data-attr.
+  const [detailsOpen, setDetailsOpen] = useState(false);
   // intakeJustification + showJustificationField state removed per GTM v1
   // amendment 2026-05-26 — the hybrid soft-justification panel was replaced
   // by the unified GateBlockPanel (hard-block + admin override for both
@@ -512,49 +533,67 @@ export function NewRequestForm({ onClose, projects }: Props) {
                     </span>
                   </div>
 
-                  {/* Flags */}
-                  {preflight.qualityFlags.length > 0 && (
-                    <div>
-                      <SectionLabel className="font-semibold mb-1">Issues</SectionLabel>
-                      <ul className="space-y-0.5">
-                        {preflight.qualityFlags.map((flag, i) => (
-                          <li key={i} className="text-xs text-muted-foreground flex items-start gap-1.5">
-                            <span className="text-accent-danger mt-0.5">·</span>
-                            {flag}
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
+                  {/* Details (issues + suggestions + duplicates) — collapsed by
+                      default so the panel shows only score + verdict; the
+                      coaching is opt-in. Content/wording unchanged, just moved
+                      behind the toggle. The score never blocks submit. */}
+                  {(preflight.qualityFlags.length > 0 ||
+                    preflight.suggestions.length > 0 ||
+                    preflight.potentialDuplicates.length > 0) && (
+                    <Collapsible open={detailsOpen} onOpenChange={setDetailsOpen}>
+                      <CollapsibleTrigger className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors">
+                        <ChevronDown
+                          className={`size-3.5 transition-transform ${detailsOpen ? "rotate-180" : ""}`}
+                        />
+                        {detailsOpen ? "Hide" : "View"} {detailCountsLabel(preflight)}
+                      </CollapsibleTrigger>
+                      <CollapsibleContent className="space-y-3 pt-2">
+                        {/* Flags */}
+                        {preflight.qualityFlags.length > 0 && (
+                          <div>
+                            <SectionLabel className="font-semibold mb-1">Issues</SectionLabel>
+                            <ul className="space-y-0.5">
+                              {preflight.qualityFlags.map((flag, i) => (
+                                <li key={i} className="text-xs text-muted-foreground flex items-start gap-1.5">
+                                  <span className="text-accent-danger mt-0.5">·</span>
+                                  {flag}
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
 
-                  {/* Suggestions */}
-                  {preflight.suggestions.length > 0 && (
-                    <div>
-                      <SectionLabel className="font-semibold mb-1">Suggestions</SectionLabel>
-                      <ol className="space-y-0.5 list-none">
-                        {preflight.suggestions.map((s, i) => (
-                          <li key={i} className="text-xs text-muted-foreground flex items-start gap-1.5">
-                            <span className="font-mono text-muted-foreground/60">{i + 1}.</span>
-                            {s}
-                          </li>
-                        ))}
-                      </ol>
-                    </div>
-                  )}
+                        {/* Suggestions */}
+                        {preflight.suggestions.length > 0 && (
+                          <div>
+                            <SectionLabel className="font-semibold mb-1">Suggestions</SectionLabel>
+                            <ol className="space-y-0.5 list-none">
+                              {preflight.suggestions.map((s, i) => (
+                                <li key={i} className="text-xs text-muted-foreground flex items-start gap-1.5">
+                                  <span className="font-mono text-muted-foreground/60">{i + 1}.</span>
+                                  {s}
+                                </li>
+                              ))}
+                            </ol>
+                          </div>
+                        )}
 
-                  {/* Duplicates */}
-                  {preflight.potentialDuplicates.length > 0 && (
-                    <div>
-                      <SectionLabel className="font-semibold mb-1">Possible duplicates</SectionLabel>
-                      <ul className="space-y-1">
-                        {preflight.potentialDuplicates.map((d) => (
-                          <li key={d.id} className="text-xs text-muted-foreground">
-                            <span className="font-medium text-foreground">{d.title}</span>
-                            <span className="text-muted-foreground/60"> — {d.reason}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
+                        {/* Duplicates */}
+                        {preflight.potentialDuplicates.length > 0 && (
+                          <div>
+                            <SectionLabel className="font-semibold mb-1">Possible duplicates</SectionLabel>
+                            <ul className="space-y-1">
+                              {preflight.potentialDuplicates.map((d) => (
+                                <li key={d.id} className="text-xs text-muted-foreground">
+                                  <span className="font-medium text-foreground">{d.title}</span>
+                                  <span className="text-muted-foreground/60"> — {d.reason}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+                      </CollapsibleContent>
+                    </Collapsible>
                   )}
                 </>
               )}
