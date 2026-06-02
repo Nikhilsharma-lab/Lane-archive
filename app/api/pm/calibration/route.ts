@@ -39,7 +39,13 @@ export async function GET() {
     const byPm: Record<string, typeof allRecords> = {};
     for (const rec of allRecords) {
       const req = orgRequests.find((r) => r.id === rec.requestId);
-      const pmId = rec.pmId ?? req?.requesterId;
+      // Key by the request's requester (the PM who entered the prediction at
+      // intake), NOT the impact logger (rec.pmId). canRecordImpact lets any PM
+      // log impact on another PM's request, so rec.pmId can diverge from
+      // requesterId. Calibration measures predictor accuracy, and the openCount
+      // map (getOpenRequestCountsByPM) is keyed by requesterId — keying here by
+      // requesterId keeps both consistent so openCounts.get(pmId) always hits.
+      const pmId = req?.requesterId ?? rec.pmId;
       if (!pmId) continue;
       if (!byPm[pmId]) byPm[pmId] = [];
       byPm[pmId].push(rec);
