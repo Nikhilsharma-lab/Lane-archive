@@ -134,47 +134,84 @@ export function NewRequestForm({ onClose, projects }: Props) {
     }
 
     // problem_framed — proceed to actual submit.
-    const form = new FormData(e.currentTarget);
-    const body = {
-      title: form.get("title"),
-      description: form.get("description"),
-      businessContext: form.get("businessContext") || null,
-      successMetrics: form.get("successMetrics") || null,
-      figmaUrl: form.get("figmaUrl") || null,
-      impactMetric: form.get("impactMetric") || null,
-      impactPrediction: form.get("impactPrediction") || null,
-      impactPredictedValue: form.get("impactPredictedValue") ? Number(form.get("impactPredictedValue")) : null,
-      deadlineAt: form.get("deadlineAt") || null,
-      goLiveDate: goLiveDate || null,
-      impactDueDate: impactDueDate || null,
-      projectId: form.get("projectId") || null,
-      submitJustification: null, // deprecated — server no longer reads this
-      aiClassifierResult: classification.classification,
-      aiFlagged: null, // problem_framed is never flagged
-      aiExtractedProblem: classification.reframedProblem || null,
-      aiExtractedSolution: classification.extractedSolution || null,
-    };
+    //
+    // Guard the WHOLE submit so the button can never get stuck on "Submitting…":
+    //  - build the payload from `formRef.current`, NOT `e.currentTarget` — after
+    //    the preflight `await` above, React has reset e.currentTarget to null, so
+    //    `new FormData(e.currentTarget)` threw "Failed to construct FormData"
+    //    before any request fired (the real first-submit hang);
+    //  - a fetch rejection, a non-JSON error body (res.json() throwing), or an
+    //    indefinitely-pending request would otherwise leave loading=true forever.
+    // try/catch/finally guarantees the reset; the AbortController turns a hung
+    // request into a clear timeout instead of an endless spinner.
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 45000);
+    try {
+      const formEl = formRef.current;
+      if (!formEl) throw new Error("form_unavailable");
+      const form = new FormData(formEl);
+      const body = {
+        title: form.get("title"),
+        description: form.get("description"),
+        businessContext: form.get("businessContext") || null,
+        successMetrics: form.get("successMetrics") || null,
+        figmaUrl: form.get("figmaUrl") || null,
+        impactMetric: form.get("impactMetric") || null,
+        impactPrediction: form.get("impactPrediction") || null,
+        impactPredictedValue: form.get("impactPredictedValue") ? Number(form.get("impactPredictedValue")) : null,
+        deadlineAt: form.get("deadlineAt") || null,
+        goLiveDate: goLiveDate || null,
+        impactDueDate: impactDueDate || null,
+        projectId: form.get("projectId") || null,
+        submitJustification: null, // deprecated — server no longer reads this
+        aiClassifierResult: classification.classification,
+        aiFlagged: null, // problem_framed is never flagged
+        aiExtractedProblem: classification.reframedProblem || null,
+        aiExtractedSolution: classification.extractedSolution || null,
+      };
 
-    const res = await fetch("/api/requests", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
+      const res = await fetch("/api/requests", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
 
-    if (!res.ok) {
-      const data = await res.json();
-      setError(data.message ?? data.error ?? "Something went wrong");
+      if (!res.ok) {
+        // Error responses aren't guaranteed to be JSON (gateway timeouts,
+        // HTML 500 pages) — guard the parse so it can't throw past finally.
+        let message = "Something went wrong";
+        try {
+          const data = await res.json();
+          message = data.message ?? data.error ?? message;
+        } catch {
+          message = `Request failed (${res.status}). Please try again.`;
+        }
+        setError(message);
+        return;
+      }
+
+      router.refresh();
+      onClose();
+    } catch (err) {
+      setError(
+        err instanceof DOMException && err.name === "AbortError"
+          ? "The request timed out. Please try again."
+          : "Couldn't submit your request — check your connection and try again.",
+      );
+    } finally {
+      clearTimeout(timeout);
       setLoading(false);
-      return;
     }
-
-    router.refresh();
-    onClose();
   }
 
   return (
     <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 z-50">
-      <div className="bg-card border border-border rounded-2xl w-full max-w-3xl shadow-2xl">
+      {/* max-h-[90vh] + overflow-y-auto so a tall form (esp. once the AI
+          quality panel renders) scrolls inside the modal and the Submit
+          footer stays reachable without zooming the browser. Matches the
+          app convention (edit-request-modal.tsx, idea-validation-panel.tsx). */}
+      <div className="bg-card border border-border rounded-2xl w-full max-w-3xl shadow-2xl max-h-[90vh] overflow-y-auto">
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-5 border-b border-border">
           <div>
