@@ -2,6 +2,7 @@
 
 import { useState, useRef } from "react";
 import { useRouter } from "next/navigation";
+import { ChevronDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
 import { Input } from "@/components/ui/input";
@@ -10,6 +11,11 @@ import { Textarea } from "@/components/ui/textarea";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Badge } from "@/components/ui/badge";
 import { SectionLabel } from "@/components/ui/section-label";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
 import { GateBlockPanel } from "./gate-block-panel";
 import { requestGateOverride } from "@/app/actions/gate-override";
 
@@ -28,6 +34,17 @@ interface PreflightResult {
   extractedSolution: string | null;
 }
 
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/** Builds the collapsed toggle label, e.g. "7 issues · 7 suggestions". */
+function detailCountsLabel(p: PreflightResult): string {
+  const parts: string[] = [];
+  if (p.qualityFlags.length) parts.push(plural(p.qualityFlags.length, "issue"));
+  if (p.suggestions.length) parts.push(plural(p.suggestions.length, "suggestion"));
+  if (p.potentialDuplicates.length) parts.push(plural(p.potentialDuplicates.length, "possible duplicate"));
+  return parts.join(" · ");
+}
+
 export function NewRequestForm({ onClose, projects }: Props) {
   const router = useRouter();
   const formRef = useRef<HTMLFormElement>(null);
@@ -39,6 +56,10 @@ export function NewRequestForm({ onClose, projects }: Props) {
   const [preflightLoading, setPreflightLoading] = useState(false);
   const [preflightError, setPreflightError] = useState<string | null>(null);
   const [showIntakeGate, setShowIntakeGate] = useState(false);
+  // Quality-panel details (issues + suggestions) collapsed by default — the
+  // panel shows only score + verdict until the user opts in. Controlled so the
+  // chevron + View/Hide label are driven by React, not a CSS data-attr.
+  const [detailsOpen, setDetailsOpen] = useState(false);
   // intakeJustification + showJustificationField state removed per GTM v1
   // amendment 2026-05-26 — the hybrid soft-justification panel was replaced
   // by the unified GateBlockPanel (hard-block + admin override for both
@@ -134,47 +155,84 @@ export function NewRequestForm({ onClose, projects }: Props) {
     }
 
     // problem_framed — proceed to actual submit.
-    const form = new FormData(e.currentTarget);
-    const body = {
-      title: form.get("title"),
-      description: form.get("description"),
-      businessContext: form.get("businessContext") || null,
-      successMetrics: form.get("successMetrics") || null,
-      figmaUrl: form.get("figmaUrl") || null,
-      impactMetric: form.get("impactMetric") || null,
-      impactPrediction: form.get("impactPrediction") || null,
-      impactPredictedValue: form.get("impactPredictedValue") ? Number(form.get("impactPredictedValue")) : null,
-      deadlineAt: form.get("deadlineAt") || null,
-      goLiveDate: goLiveDate || null,
-      impactDueDate: impactDueDate || null,
-      projectId: form.get("projectId") || null,
-      submitJustification: null, // deprecated — server no longer reads this
-      aiClassifierResult: classification.classification,
-      aiFlagged: null, // problem_framed is never flagged
-      aiExtractedProblem: classification.reframedProblem || null,
-      aiExtractedSolution: classification.extractedSolution || null,
-    };
+    //
+    // Guard the WHOLE submit so the button can never get stuck on "Submitting…":
+    //  - build the payload from `formRef.current`, NOT `e.currentTarget` — after
+    //    the preflight `await` above, React has reset e.currentTarget to null, so
+    //    `new FormData(e.currentTarget)` threw "Failed to construct FormData"
+    //    before any request fired (the real first-submit hang);
+    //  - a fetch rejection, a non-JSON error body (res.json() throwing), or an
+    //    indefinitely-pending request would otherwise leave loading=true forever.
+    // try/catch/finally guarantees the reset; the AbortController turns a hung
+    // request into a clear timeout instead of an endless spinner.
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 45000);
+    try {
+      const formEl = formRef.current;
+      if (!formEl) throw new Error("form_unavailable");
+      const form = new FormData(formEl);
+      const body = {
+        title: form.get("title"),
+        description: form.get("description"),
+        businessContext: form.get("businessContext") || null,
+        successMetrics: form.get("successMetrics") || null,
+        figmaUrl: form.get("figmaUrl") || null,
+        impactMetric: form.get("impactMetric") || null,
+        impactPrediction: form.get("impactPrediction") || null,
+        impactPredictedValue: form.get("impactPredictedValue") ? Number(form.get("impactPredictedValue")) : null,
+        deadlineAt: form.get("deadlineAt") || null,
+        goLiveDate: goLiveDate || null,
+        impactDueDate: impactDueDate || null,
+        projectId: form.get("projectId") || null,
+        submitJustification: null, // deprecated — server no longer reads this
+        aiClassifierResult: classification.classification,
+        aiFlagged: null, // problem_framed is never flagged
+        aiExtractedProblem: classification.reframedProblem || null,
+        aiExtractedSolution: classification.extractedSolution || null,
+      };
 
-    const res = await fetch("/api/requests", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
+      const res = await fetch("/api/requests", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
 
-    if (!res.ok) {
-      const data = await res.json();
-      setError(data.message ?? data.error ?? "Something went wrong");
+      if (!res.ok) {
+        // Error responses aren't guaranteed to be JSON (gateway timeouts,
+        // HTML 500 pages) — guard the parse so it can't throw past finally.
+        let message = "Something went wrong";
+        try {
+          const data = await res.json();
+          message = data.message ?? data.error ?? message;
+        } catch {
+          message = `Request failed (${res.status}). Please try again.`;
+        }
+        setError(message);
+        return;
+      }
+
+      router.refresh();
+      onClose();
+    } catch (err) {
+      setError(
+        err instanceof DOMException && err.name === "AbortError"
+          ? "The request timed out. Please try again."
+          : "Couldn't submit your request — check your connection and try again.",
+      );
+    } finally {
+      clearTimeout(timeout);
       setLoading(false);
-      return;
     }
-
-    router.refresh();
-    onClose();
   }
 
   return (
     <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 z-50">
-      <div className="bg-card border border-border rounded-2xl w-full max-w-3xl shadow-2xl">
+      {/* max-h-[90vh] + overflow-y-auto so a tall form (esp. once the AI
+          quality panel renders) scrolls inside the modal and the Submit
+          footer stays reachable without zooming the browser. Matches the
+          app convention (edit-request-modal.tsx, idea-validation-panel.tsx). */}
+      <div className="bg-card border border-border rounded-2xl w-full max-w-3xl shadow-2xl max-h-[90vh] overflow-y-auto">
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-5 border-b border-border">
           <div>
@@ -475,49 +533,67 @@ export function NewRequestForm({ onClose, projects }: Props) {
                     </span>
                   </div>
 
-                  {/* Flags */}
-                  {preflight.qualityFlags.length > 0 && (
-                    <div>
-                      <SectionLabel className="font-semibold mb-1">Issues</SectionLabel>
-                      <ul className="space-y-0.5">
-                        {preflight.qualityFlags.map((flag, i) => (
-                          <li key={i} className="text-xs text-muted-foreground flex items-start gap-1.5">
-                            <span className="text-accent-danger mt-0.5">·</span>
-                            {flag}
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
+                  {/* Details (issues + suggestions + duplicates) — collapsed by
+                      default so the panel shows only score + verdict; the
+                      coaching is opt-in. Content/wording unchanged, just moved
+                      behind the toggle. The score never blocks submit. */}
+                  {(preflight.qualityFlags.length > 0 ||
+                    preflight.suggestions.length > 0 ||
+                    preflight.potentialDuplicates.length > 0) && (
+                    <Collapsible open={detailsOpen} onOpenChange={setDetailsOpen}>
+                      <CollapsibleTrigger className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors">
+                        <ChevronDown
+                          className={`size-3.5 transition-transform ${detailsOpen ? "rotate-180" : ""}`}
+                        />
+                        {detailsOpen ? "Hide" : "View"} {detailCountsLabel(preflight)}
+                      </CollapsibleTrigger>
+                      <CollapsibleContent className="space-y-3 pt-2">
+                        {/* Flags */}
+                        {preflight.qualityFlags.length > 0 && (
+                          <div>
+                            <SectionLabel className="font-semibold mb-1">Issues</SectionLabel>
+                            <ul className="space-y-0.5">
+                              {preflight.qualityFlags.map((flag, i) => (
+                                <li key={i} className="text-xs text-muted-foreground flex items-start gap-1.5">
+                                  <span className="text-accent-danger mt-0.5">·</span>
+                                  {flag}
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
 
-                  {/* Suggestions */}
-                  {preflight.suggestions.length > 0 && (
-                    <div>
-                      <SectionLabel className="font-semibold mb-1">Suggestions</SectionLabel>
-                      <ol className="space-y-0.5 list-none">
-                        {preflight.suggestions.map((s, i) => (
-                          <li key={i} className="text-xs text-muted-foreground flex items-start gap-1.5">
-                            <span className="font-mono text-muted-foreground/60">{i + 1}.</span>
-                            {s}
-                          </li>
-                        ))}
-                      </ol>
-                    </div>
-                  )}
+                        {/* Suggestions */}
+                        {preflight.suggestions.length > 0 && (
+                          <div>
+                            <SectionLabel className="font-semibold mb-1">Suggestions</SectionLabel>
+                            <ol className="space-y-0.5 list-none">
+                              {preflight.suggestions.map((s, i) => (
+                                <li key={i} className="text-xs text-muted-foreground flex items-start gap-1.5">
+                                  <span className="font-mono text-muted-foreground/60">{i + 1}.</span>
+                                  {s}
+                                </li>
+                              ))}
+                            </ol>
+                          </div>
+                        )}
 
-                  {/* Duplicates */}
-                  {preflight.potentialDuplicates.length > 0 && (
-                    <div>
-                      <SectionLabel className="font-semibold mb-1">Possible duplicates</SectionLabel>
-                      <ul className="space-y-1">
-                        {preflight.potentialDuplicates.map((d) => (
-                          <li key={d.id} className="text-xs text-muted-foreground">
-                            <span className="font-medium text-foreground">{d.title}</span>
-                            <span className="text-muted-foreground/60"> — {d.reason}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
+                        {/* Duplicates */}
+                        {preflight.potentialDuplicates.length > 0 && (
+                          <div>
+                            <SectionLabel className="font-semibold mb-1">Possible duplicates</SectionLabel>
+                            <ul className="space-y-1">
+                              {preflight.potentialDuplicates.map((d) => (
+                                <li key={d.id} className="text-xs text-muted-foreground">
+                                  <span className="font-medium text-foreground">{d.title}</span>
+                                  <span className="text-muted-foreground/60"> — {d.reason}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+                      </CollapsibleContent>
+                    </Collapsible>
                   )}
                 </>
               )}
