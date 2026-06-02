@@ -172,6 +172,22 @@ export function RequestsClient({
     setLocalRequests(initialRequests);
   }, [initialRequests]);
 
+  // Auto-open the intake modal when arriving via the sidebar "New request"
+  // entry (/dashboard/requests?new=1). Strips the `new` param afterward so
+  // closing or refreshing doesn't re-trigger it, and uses replace() so Back
+  // doesn't re-open. Mirrors the ?new=1 deep-link convention.
+  const newParam = sp(searchParams, "new");
+  useEffect(() => {
+    if (newParam !== "1") return;
+    setShowNewForm(true);
+    const params = new URLSearchParams();
+    for (const [k, v] of Object.entries(searchParams)) {
+      if (typeof v === "string" && k !== "new") params.set(k, v);
+    }
+    const qs = params.toString();
+    router.replace(`${pathname}${qs ? `?${qs}` : ""}`);
+  }, [newParam, searchParams, pathname, router]);
+
   // ── URL update helper ───────────────────────────────────────────────────────
   const updateParams = useCallback(
     (updates: Record<string, string | null>) => {

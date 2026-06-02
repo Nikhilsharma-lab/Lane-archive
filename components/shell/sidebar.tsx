@@ -14,6 +14,7 @@ import {
   Search,
   ShieldCheck,
   BarChart3,
+  Plus,
   Sparkles,
 } from "lucide-react";
 import { useState } from "react";
@@ -142,6 +143,22 @@ export function Sidebar({
         <SidebarGroup>
           <SidebarGroupContent>
             <SidebarMenu>
+              {/* Keystone action — step 1 of the loop. Deep-links to the
+                  requests list with ?new=1, which auto-opens the intake modal
+                  (see requests-client.tsx). Rendered above Home + accented so
+                  creating a request is always discoverable. */}
+              <SidebarMenuItem>
+                <Link href="/dashboard/requests?new=1" className="contents">
+                  <SidebarMenuButton
+                    tooltip="New request"
+                    className="text-primary font-medium"
+                  >
+                    <Plus />
+                    <span>New request</span>
+                  </SidebarMenuButton>
+                </Link>
+              </SidebarMenuItem>
+
               {personalNav.map((item) => (
                 <SidebarMenuItem key={item.href}>
                   <Link href={item.href} className="contents">
