@@ -13,6 +13,7 @@ import {
   Send,
   Search,
   ShieldCheck,
+  BarChart3,
   Sparkles,
 } from "lucide-react";
 import { useState } from "react";
@@ -181,6 +182,22 @@ export function Sidebar({
                     >
                       <ShieldCheck />
                       <span>Overrides</span>
+                    </SidebarMenuButton>
+                  </Link>
+                </SidebarMenuItem>
+              )}
+
+              {/* Insights — admin/owner only (predicted-vs-actual + PM calibration). */}
+              {/* Same structural-role gate as Overrides. */}
+              {isWorkspaceAdmin && (
+                <SidebarMenuItem>
+                  <Link href="/dashboard/insights" className="contents">
+                    <SidebarMenuButton
+                      isActive={isActive("/dashboard/insights")}
+                      tooltip="Insights"
+                    >
+                      <BarChart3 />
+                      <span>Insights</span>
                     </SidebarMenuButton>
                   </Link>
                 </SidebarMenuItem>
