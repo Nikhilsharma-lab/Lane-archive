@@ -1,6 +1,6 @@
-import { eq, and, isNull, inArray, sql, type SQL } from "drizzle-orm";
+import { eq, and, isNull, inArray, sql } from "drizzle-orm";
 import { requests } from "@/db/schema";
-import type { PgDatabase } from "drizzle-orm/pg-core";
+import type { UserDb } from "@/db/user";
 
 /**
  * Count open requests per PM (requester).
@@ -20,8 +20,7 @@ const PM_COURT_PHASES = ["dev", "track"] as const;
 
 /** Returns a Map of requesterId → open request count for all PMs in the org. */
 export async function getOpenRequestCountsByPM(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  db: PgDatabase<any, any, any>,
+  db: UserDb,
   orgId: string,
 ): Promise<Map<string, number>> {
   const rows = await db
@@ -44,8 +43,7 @@ export async function getOpenRequestCountsByPM(
 
 /** Returns the open request count for a single PM. */
 export async function getOpenRequestCountForPM(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  db: PgDatabase<any, any, any>,
+  db: UserDb,
   orgId: string,
   pmUserId: string,
 ): Promise<number> {
