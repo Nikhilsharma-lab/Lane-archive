@@ -3,14 +3,13 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
 import { NativeSelect } from "@/components/ui/native-select";
 import {
   assignRequest,
   markInProgress,
   markDone,
   markLaunched,
-  markImpact,
+  closeRequest,
 } from "@/app/actions/lifecycle";
 
 // Phase 7 — phase-aware action panel rendering the next legal lifecycle
@@ -21,8 +20,9 @@ import {
 //   ASSIGNED      → assigned designer sees "Start"
 //   IN_PROGRESS   → assigned designer sees "Mark done"
 //   DONE          → PM (requester) sees "Mark launched"
-//   LAUNCHED      → PM sees "Mark impact" (opens text form)
-//   IMPACT_MARKED → terminal message
+//   LAUNCHED      → (impact logging handled by TrackPhasePanel below)
+//   IMPACT_LOGGED → PM sees "Close request" button; others see waiting message
+//   CLOSED        → terminal message (closedAt set)
 //
 // Returns null when the viewer has no legal action at the current state,
 // keeping the detail-dock clean.
@@ -45,6 +45,7 @@ interface Props {
   phase: Phase;
   kanbanState: KanbanState;
   trackStage: TrackStage;
+  closedAt: string | null;
   workspaceDesigners: Designer[];
   isAdmin: boolean;
 }
@@ -59,13 +60,12 @@ export function LifecycleActions({
   phase,
   kanbanState,
   trackStage,
+  closedAt,
   workspaceDesigners,
   isAdmin,
 }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [impactText, setImpactText] = useState("");
-  const [showImpactForm, setShowImpactForm] = useState(false);
   const [assignTo, setAssignTo] = useState<string>("");
 
   const isPM = currentUserId === requesterId;
@@ -173,58 +173,42 @@ export function LifecycleActions({
     );
   }
 
-  // LAUNCHED — PM can mark impact (opens a text form)
-  if (phase === "track" && trackStage === "measuring" && isPM) {
-    if (!showImpactForm) {
+  // LAUNCHED — impact logging is handled by TrackPhasePanel below this component.
+  // No action button needed here; the PM uses the Track panel's "Log impact" form.
+  // (Unified in feat/numeric-impact to ensure impact_records row is always created.)
+
+  // CLOSED — terminal state (closedAt is set)
+  if (closedAt) {
+    return (
+      <div className="text-sm text-muted-foreground">
+        Closed. Impact recorded and request complete.
+      </div>
+    );
+  }
+
+  // IMPACT LOGGED, NOT YET CLOSED — PM can close the request
+  if (phase === "track" && trackStage === "complete") {
+    if (isPM) {
       return (
         <div className="space-y-2">
+          {error && <p className="text-sm text-destructive">{error}</p>}
+          <p className="text-sm text-muted-foreground">
+            Impact recorded. Ready to close.
+          </p>
           <Button
             type="button"
-            onClick={() => setShowImpactForm(true)}
+            variant="default"
+            onClick={() => run(closeRequest(requestId))}
             disabled={busy}
           >
-            Mark impact
+            {busy ? "Closing..." : "Close request"}
           </Button>
         </div>
       );
     }
     return (
-      <div className="space-y-2">
-        <Label htmlFor="impact-actual" className="text-sm font-medium">
-          What was the actual impact?
-        </Label>
-        <Textarea
-          id="impact-actual"
-          value={impactText}
-          onChange={(e) => setImpactText(e.target.value)}
-          rows={3}
-        />
-        {error && <p className="text-sm text-destructive">{error}</p>}
-        <div className="flex gap-2">
-          <Button
-            type="button"
-            onClick={() => run(markImpact(requestId, impactText))}
-            disabled={busy || !impactText.trim()}
-          >
-            {busy ? "Saving..." : "Save impact"}
-          </Button>
-          <Button
-            type="button"
-            onClick={() => setShowImpactForm(false)}
-            variant="ghost"
-          >
-            Cancel
-          </Button>
-        </div>
-      </div>
-    );
-  }
-
-  // IMPACT_MARKED — terminal state
-  if (phase === "track" && trackStage === "complete") {
-    return (
       <div className="text-sm text-muted-foreground">
-        Impact recorded. This request is complete.
+        Impact recorded. Waiting for the requester to close.
       </div>
     );
   }

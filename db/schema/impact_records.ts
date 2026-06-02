@@ -14,12 +14,14 @@ export const impactRecords = pgTable("impact_records", {
 
   // What was predicted
   predictedMetric: text("predicted_metric").notNull(), // e.g. "checkout conversion"
-  predictedValue: text("predicted_value").notNull(),   // e.g. "+5%"
+  predictedValue: text("predicted_value").notNull(),   // e.g. "+5%" (display text)
+  predictedValueNumeric: numeric("predicted_value_numeric"), // numeric value (e.g. 5)
 
   // What actually happened
-  actualValue: text("actual_value"),
+  actualValue: text("actual_value"),                   // display text
+  actualValueNumeric: numeric("actual_value_numeric"), // numeric value
 
-  // Calculated variance: ((actual - predicted) / predicted) * 100
+  // Calculated variance: ((actual - predicted) / |predicted|) * 100
   // Positive = over-delivered, Negative = under-delivered
   variancePercent: numeric("variance_percent"),
 

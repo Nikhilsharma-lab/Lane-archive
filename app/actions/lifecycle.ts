@@ -17,7 +17,8 @@ import { createNotification } from "@/lib/notifications";
 //   - IN_PROGRESS    phase = 'design'
 //   - DONE           phase = 'dev' AND kanbanState = 'done'
 //   - LAUNCHED       phase = 'track' AND trackStage = 'measuring'
-//   - IMPACT_MARKED  phase = 'track' AND trackStage = 'complete'
+//   - IMPACT_MARKED  phase = 'track' AND trackStage = 'complete' AND closedAt IS NULL
+//   - CLOSED         closedAt IS NOT NULL (terminal; status set to 'shipped')
 //
 // All five actions use `withAuthContext` (lib/auth-context.ts) — Lane's
 // standard auth + profile + withUserDb wrapper used by members.ts,
@@ -35,7 +36,7 @@ import { createNotification } from "@/lib/notifications";
 //     "structural role gating" — UI-only gating is a known vulnerability class
 //     (issue #71 / RLS-decorative infra gotcha).
 //   - markInProgress and markDone gate on request.designerOwnerId === user.id
-//   - markLaunched and markImpact gate on request.requesterId === user.id (PM)
+//   - markLaunched and closeRequest gate on request.requesterId === user.id (PM)
 
 type LifecycleResult = { success: true } | { error: string };
 
@@ -244,14 +245,11 @@ export async function markLaunched(requestId: string): Promise<LifecycleResult> 
   }) as Promise<LifecycleResult>;
 }
 
-export async function markImpact(
-  requestId: string,
-  impactActual: string,
-): Promise<LifecycleResult> {
-  if (!impactActual.trim()) {
-    return { error: "Describe the impact you observed." };
-  }
+// markImpact REMOVED — impact logging is unified through POST /api/requests/[id]/impact-record
+// (see TrackPhasePanel). That route creates the impact_records row, computes numeric variance,
+// and sets trackStage = "complete" in one action.
 
+export async function closeRequest(requestId: string): Promise<LifecycleResult> {
   return withAuthContext(async ({ user, profile, db }) => {
     if (!profile.orgId) return { error: "No workspace" };
 
@@ -262,19 +260,24 @@ export async function markImpact(
     if (!request) return { error: "Request not found" };
     if (request.orgId !== profile.orgId) return { error: "Request not found" };
 
+    // Requester-only gate
     if (request.requesterId !== user.id) {
-      return { error: "Only the PM (requester) can mark impact." };
+      return { error: "Only the requester (PM) can close this request." };
     }
-    if (request.phase !== "track" || request.trackStage === "complete") {
-      return { error: "Impact has already been recorded or the request is not launched." };
+    // Must have logged impact first (trackStage = "complete")
+    if (request.trackStage !== "complete") {
+      return { error: "Log impact before closing. The request must have trackStage = complete." };
+    }
+    // Can't close twice
+    if (request.closedAt) {
+      return { error: "This request is already closed." };
     }
 
     await db
       .update(requests)
       .set({
-        impactActual: impactActual.trim(),
-        impactLoggedAt: new Date(),
-        trackStage: "complete",
+        closedAt: new Date(),
+        status: "shipped",
         updatedAt: new Date(),
       })
       .where(eq(requests.id, requestId));
@@ -282,7 +285,7 @@ export async function markImpact(
     await db.insert(auditLog).values({
       workspaceId: profile.orgId,
       actorUserId: user.id,
-      eventType: "request.impact_marked",
+      eventType: "request.closed",
       eventData: { request_id: requestId },
     });
 
