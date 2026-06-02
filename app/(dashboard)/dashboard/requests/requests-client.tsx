@@ -163,7 +163,11 @@ export function RequestsClient({
 
   // ── Local state ─────────────────────────────────────────────────────────────
   const [localRequests, setLocalRequests] = useState(initialRequests);
-  const [showNewForm, setShowNewForm] = useState(false);
+  // Seed from ?new=1 so the intake modal is open on first paint (no flash) when
+  // arriving via the sidebar "New request" deep-link. The effect below still
+  // handles the already-on-page case (client nav doesn't remount) + URL strip.
+  const newParam = sp(searchParams, "new");
+  const [showNewForm, setShowNewForm] = useState(newParam === "1");
   const [showShareDialog, setShowShareDialog] = useState(false);
   const [focusedCardId, setFocusedCardId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -172,11 +176,11 @@ export function RequestsClient({
     setLocalRequests(initialRequests);
   }, [initialRequests]);
 
-  // Auto-open the intake modal when arriving via the sidebar "New request"
-  // entry (/dashboard/requests?new=1). Strips the `new` param afterward so
-  // closing or refreshing doesn't re-trigger it, and uses replace() so Back
-  // doesn't re-open. Mirrors the ?new=1 deep-link convention.
-  const newParam = sp(searchParams, "new");
+  // Open the intake modal when arriving via the sidebar "New request" entry
+  // (/dashboard/requests?new=1) — covers the already-on-page case where client
+  // nav doesn't remount (the seed above handles the fresh-load case). Strips
+  // the `new` param afterward (replace()) so close / refresh / Back don't
+  // re-trigger. Mirrors the ?new=1 deep-link convention.
   useEffect(() => {
     if (newParam !== "1") return;
     setShowNewForm(true);
