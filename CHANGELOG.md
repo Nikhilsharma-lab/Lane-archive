@@ -11,6 +11,7 @@ All notable changes are documented here. Update this file with every PR before m
 
 ### Added
 - numeric impact values + unified impact logging (PR #115)
+- Insights dashboard — predicted-vs-actual + per-PM open-count (PR #117)
 
 
 ## 2026-06-01
