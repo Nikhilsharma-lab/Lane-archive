@@ -163,7 +163,11 @@ export function RequestsClient({
 
   // ── Local state ─────────────────────────────────────────────────────────────
   const [localRequests, setLocalRequests] = useState(initialRequests);
-  const [showNewForm, setShowNewForm] = useState(false);
+  // Seed from ?new=1 so the intake modal is open on first paint (no flash) when
+  // arriving via the sidebar "New request" deep-link. The effect below still
+  // handles the already-on-page case (client nav doesn't remount) + URL strip.
+  const newParam = sp(searchParams, "new");
+  const [showNewForm, setShowNewForm] = useState(newParam === "1");
   const [showShareDialog, setShowShareDialog] = useState(false);
   const [focusedCardId, setFocusedCardId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -171,6 +175,22 @@ export function RequestsClient({
   useEffect(() => {
     setLocalRequests(initialRequests);
   }, [initialRequests]);
+
+  // Open the intake modal when arriving via the sidebar "New request" entry
+  // (/dashboard/requests?new=1) — covers the already-on-page case where client
+  // nav doesn't remount (the seed above handles the fresh-load case). Strips
+  // the `new` param afterward (replace()) so close / refresh / Back don't
+  // re-trigger. Mirrors the ?new=1 deep-link convention.
+  useEffect(() => {
+    if (newParam !== "1") return;
+    setShowNewForm(true);
+    const params = new URLSearchParams();
+    for (const [k, v] of Object.entries(searchParams)) {
+      if (typeof v === "string" && k !== "new") params.set(k, v);
+    }
+    const qs = params.toString();
+    router.replace(`${pathname}${qs ? `?${qs}` : ""}`);
+  }, [newParam, searchParams, pathname, router]);
 
   // ── URL update helper ───────────────────────────────────────────────────────
   const updateParams = useCallback(
