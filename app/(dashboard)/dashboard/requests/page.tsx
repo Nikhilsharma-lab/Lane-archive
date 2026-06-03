@@ -23,23 +23,33 @@ export default async function RequestsPage({
     .where(eq(profiles.id, user.id));
   if (!profile) redirect("/login");
 
-  // All org requests ordered by priority then created_at
-  const allRequests = await db
-    .select()
-    .from(requests)
-    .where(eq(requests.orgId, profile.orgId))
-    .orderBy(
-      sql`CASE priority WHEN 'p0' THEN 0 WHEN 'p1' THEN 1 WHEN 'p2' THEN 2 WHEN 'p3' THEN 3 ELSE 4 END`,
-      requests.createdAt
-    );
+  // These three are independent — each needs only profile.orgId — so run them
+  // concurrently instead of in a sequential waterfall. (Assignments depend on
+  // the resolved request IDs, so they run in a second wave below.) Collapsing
+  // the waterfall matters most when compute and DB are in different regions.
+  const [allRequests, activeProjects, orgMembers] = await Promise.all([
+    // All org requests ordered by priority then created_at
+    db
+      .select()
+      .from(requests)
+      .where(eq(requests.orgId, profile.orgId))
+      .orderBy(
+        sql`CASE priority WHEN 'p0' THEN 0 WHEN 'p1' THEN 1 WHEN 'p2' THEN 2 WHEN 'p3' THEN 3 ELSE 4 END`,
+        requests.createdAt
+      ),
+    // Active projects
+    db
+      .select()
+      .from(projects)
+      .where(and(eq(projects.orgId, profile.orgId), isNull(projects.archivedAt))),
+    // Org members for name resolution
+    db
+      .select({ id: profiles.id, fullName: profiles.fullName })
+      .from(profiles)
+      .where(eq(profiles.orgId, profile.orgId)),
+  ]);
 
-  // Active projects
-  const activeProjects = await db
-    .select()
-    .from(projects)
-    .where(and(eq(projects.orgId, profile.orgId), isNull(projects.archivedAt)));
-
-  // Assignments for all requests
+  // Assignments depend on the resolved request IDs — second wave.
   const reqIds = allRequests.map((r) => r.id);
   const allAssignments = reqIds.length
     ? await db
@@ -50,12 +60,6 @@ export default async function RequestsPage({
         .from(assignments)
         .where(inArray(assignments.requestId, reqIds))
     : [];
-
-  // Org members for name resolution
-  const orgMembers = await db
-    .select({ id: profiles.id, fullName: profiles.fullName })
-    .from(profiles)
-    .where(eq(profiles.orgId, profile.orgId));
 
   const memberMap = Object.fromEntries(
     orgMembers.map((m) => [m.id, m.fullName ?? ""])
