@@ -5,6 +5,7 @@ import { db } from "@/db";
 import { profiles, workspaceMembers } from "@/db/schema";
 import { eq, and } from "drizzle-orm";
 import { resolveActiveOrgId } from "@/lib/active-org";
+import { ensureDefaultProject } from "@/lib/ensure-default-project";
 
 /**
  * Mark the current user's ACTIVE workspace membership as onboarded.
@@ -46,4 +47,26 @@ export async function finishOnboarding() {
         eq(workspaceMembers.userId, user.id)
       )
     );
+
+  // Guarantee the workspace is never a dead-end: both creation paths (first
+  // signup and the switcher's create-another-workspace) funnel through here,
+  // so ensuring a starter project at completion covers both. Idempotent — a
+  // no-op if the optional onboarding sample team already seeded one. Uses the
+  // system db (RLS-bypass), consistent with this action's other writes.
+  //
+  // onboardedAt is already committed above, so a seeding failure must NOT fail
+  // onboarding completion (it would surface an error to the user even though
+  // they're onboarded, and a retry wouldn't re-run cleanly). Degrade
+  // gracefully: log and continue — the starter project is idempotent and
+  // re-attemptable, and the user can always create one from Settings.
+  try {
+    await ensureDefaultProject(db, { orgId: activeOrgId, userId: user.id });
+  } catch (err) {
+    console.error("[finishOnboarding] ensureDefaultProject failed (non-fatal):", {
+      orgId: activeOrgId,
+      userId: user.id,
+      error: err instanceof Error ? err.message : String(err),
+      timestamp: new Date().toISOString(),
+    });
+  }
 }

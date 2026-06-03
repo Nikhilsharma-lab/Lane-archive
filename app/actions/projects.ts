@@ -3,9 +3,10 @@
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { withUserDb } from "@/db/user";
-import { projects, profiles, requests, projectMembers } from "@/db/schema";
+import { projects, profiles, requests } from "@/db/schema";
 import { eq, and, ne, isNull } from "drizzle-orm";
 import { PROJECT_COLORS } from "@/lib/projects";
+import { insertProjectWithLead } from "@/lib/ensure-default-project";
 
 async function getAuthedUserId() {
   const supabase = await createClient();
@@ -29,21 +30,15 @@ export async function createProject(formData: FormData) {
     const [profile] = await db.select().from(profiles).where(eq(profiles.id, userId));
     if (!profile) return { error: "Not authenticated" };
 
-    const [project] = await db.insert(projects).values({
+    // Shared insert path (also used by the auto starter-project on workspace
+    // creation — see lib/ensure-default-project.ts).
+    const project = await insertProjectWithLead(db, {
       orgId: profile.orgId,
+      userId,
       name,
       description,
       color,
       targetDate,
-      leadId: userId,
-      createdBy: profile.id,
-    }).returning();
-
-    // Add creator as lead member
-    await db.insert(projectMembers).values({
-      teamId: project.id,
-      userId,
-      role: "lead",
     });
 
     revalidatePath("/settings/projects");
