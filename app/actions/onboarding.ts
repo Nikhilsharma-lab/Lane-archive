@@ -5,6 +5,7 @@ import { db } from "@/db";
 import { profiles, workspaceMembers } from "@/db/schema";
 import { eq, and } from "drizzle-orm";
 import { resolveActiveOrgId } from "@/lib/active-org";
+import { ensureDefaultProject } from "@/lib/ensure-default-project";
 
 /**
  * Mark the current user's ACTIVE workspace membership as onboarded.
@@ -46,4 +47,11 @@ export async function finishOnboarding() {
         eq(workspaceMembers.userId, user.id)
       )
     );
+
+  // Guarantee the workspace is never a dead-end: both creation paths (first
+  // signup and the switcher's create-another-workspace) funnel through here,
+  // so ensuring a starter project at completion covers both. Idempotent — a
+  // no-op if the optional onboarding sample team already seeded one. Uses the
+  // system db (RLS-bypass), consistent with this action's other writes.
+  await ensureDefaultProject(db, { orgId: activeOrgId, userId: user.id });
 }
