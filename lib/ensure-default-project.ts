@@ -43,11 +43,16 @@ export async function insertProjectWithLead(db: UserDb, input: InsertProjectInpu
     })
     .returning();
 
-  // Add the creator as lead member (mirrors createProject).
+  // Add the creator as lead member. teamRole is the column every consumer reads
+  // (nav, order, onboarding persona); the text `role` has no readers. Set
+  // teamRole: "lead" to match the sample-seed pattern — without it the column
+  // would default to "designer" and mis-record the creator. (Also fixes the
+  // same latent gap in createProject, which now routes through this helper.)
   await db.insert(projectMembers).values({
     teamId: project.id,
     userId: input.userId,
     role: "lead",
+    teamRole: "lead",
   });
 
   return project;
