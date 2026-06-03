@@ -53,5 +53,20 @@ export async function finishOnboarding() {
   // so ensuring a starter project at completion covers both. Idempotent — a
   // no-op if the optional onboarding sample team already seeded one. Uses the
   // system db (RLS-bypass), consistent with this action's other writes.
-  await ensureDefaultProject(db, { orgId: activeOrgId, userId: user.id });
+  //
+  // onboardedAt is already committed above, so a seeding failure must NOT fail
+  // onboarding completion (it would surface an error to the user even though
+  // they're onboarded, and a retry wouldn't re-run cleanly). Degrade
+  // gracefully: log and continue — the starter project is idempotent and
+  // re-attemptable, and the user can always create one from Settings.
+  try {
+    await ensureDefaultProject(db, { orgId: activeOrgId, userId: user.id });
+  } catch (err) {
+    console.error("[finishOnboarding] ensureDefaultProject failed (non-fatal):", {
+      orgId: activeOrgId,
+      userId: user.id,
+      error: err instanceof Error ? err.message : String(err),
+      timestamp: new Date().toISOString(),
+    });
+  }
 }
