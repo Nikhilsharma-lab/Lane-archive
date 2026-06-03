@@ -7,6 +7,12 @@ All notable changes are documented here. Update this file with every PR before m
 
 ---
 
+## 2026-06-03
+
+### Added
+- auto-create a starter project so a new workspace is never a dead-end (PR #129)
+
+
 ## 2026-06-02
 
 ### Added
